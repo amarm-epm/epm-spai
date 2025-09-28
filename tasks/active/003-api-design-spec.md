@@ -1,6 +1,6 @@
 # Task: Define API Design and Endpoints Specification
 
-**Status:** backlog
+**Status:** active
 **Priority:** high
 **Estimated Effort:** large
 **Created:** 2025-09-28
