@@ -12,10 +12,13 @@ import {
 import { createError } from '../middleware/errorHandler';
 
 export class FolderService {
-  private db: Pool;
+  private db: Pool | null = null;
 
-  constructor() {
-    this.db = getDatabase();
+  private getDB(): Pool {
+    if (!this.db) {
+      this.db = getDatabase();
+    }
+    return this.db;
   }
 
   /**
@@ -97,7 +100,7 @@ export class FolderService {
     `;
 
     try {
-      const result = await this.db.query(query, [userId, maxDepth, includeDeleted, includeEmpty]);
+      const result = await this.getDB().query(query, [userId, maxDepth, includeDeleted, includeEmpty]);
 
       // Build tree structure
       const foldersMap = new Map<string, FolderWithChildren>();
@@ -185,7 +188,7 @@ export class FolderService {
     `;
 
     try {
-      const result = await this.db.query(query, [id, userId]);
+      const result = await this.getDB().query(query, [id, userId]);
 
       if (result.rows.length === 0) {
         return null;
@@ -218,7 +221,7 @@ export class FolderService {
    * Create a new folder
    */
   async createFolder(userId: string, input: CreateFolderInput): Promise<Folder> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -309,7 +312,7 @@ export class FolderService {
    * Update folder
    */
   async updateFolder(id: string, userId: string, input: UpdateFolderInput): Promise<Folder> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -412,7 +415,7 @@ export class FolderService {
    * Move folder to different parent
    */
   async moveFolder(id: string, userId: string, input: MoveFolderInput): Promise<Folder> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -557,7 +560,7 @@ export class FolderService {
    * Delete folder (soft delete)
    */
   async deleteFolder(id: string, userId: string, force = false): Promise<void> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -649,7 +652,7 @@ export class FolderService {
     `;
 
     try {
-      const result = await this.db.query(query, [id, userId]);
+      const result = await this.getDB().query(query, [id, userId]);
       return result.rows.map(row => ({ id: row.id, name: row.name }));
 
     } catch (error) {

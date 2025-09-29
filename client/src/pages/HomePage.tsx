@@ -1,20 +1,39 @@
 import { useState, useEffect } from 'react'
 import { PromptList, Prompt } from '@/components/prompts/PromptList'
 import { PromptEditor } from '@/components/prompts/PromptEditor'
+import { FolderTree } from '@/components/folders/FolderTree'
+import { FolderDialog } from '@/components/folders/FolderDialog'
 import { promptsAPI } from '@/api/prompts'
+import { foldersAPI, ApiFolder } from '@/api/folders'
 import { apiPromptToPrompt, promptToCreatePromptData, promptToUpdatePromptData } from '@/utils/promptUtils'
 
 export function HomePage() {
   const [prompts, setPrompts] = useState<Prompt[]>([])
+  const [folders, setFolders] = useState<ApiFolder[]>([])
   const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null)
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [folderDialog, setFolderDialog] = useState<{
+    isOpen: boolean
+    mode: 'create' | 'rename'
+    folderId: string | null
+    parentId: string | null
+    initialName: string
+  }>({
+    isOpen: false,
+    mode: 'create',
+    folderId: null,
+    parentId: null,
+    initialName: '',
+  })
 
-  // Load prompts from API on component mount
+  // Load prompts and folders from API on component mount
   useEffect(() => {
     loadPrompts()
+    loadFolders()
   }, [])
 
   const loadPrompts = async () => {
@@ -29,6 +48,17 @@ export function HomePage() {
       console.error('Failed to load prompts:', err)
     } finally {
       setIsLoading(false)
+    }
+  }
+
+  const loadFolders = async () => {
+    try {
+      const folderTree = await foldersAPI.getFolderTree()
+      setFolders(folderTree)
+    } catch (err) {
+      // Gracefully handle folder loading errors - folders are optional
+      console.warn('Failed to load folders:', err)
+      setFolders([]) // Show empty folder tree instead of error
     }
   }
 
@@ -99,6 +129,80 @@ export function HomePage() {
     }
   }
 
+  // Folder management handlers
+  const handleSelectFolder = (folderId: string | null) => {
+    setSelectedFolderId(folderId)
+  }
+
+  const handleCreateFolder = (parentId: string | null) => {
+    setFolderDialog({
+      isOpen: true,
+      mode: 'create',
+      folderId: null,
+      parentId,
+      initialName: '',
+    })
+  }
+
+  const handleRenameFolder = async (folderId: string) => {
+    try {
+      const folder = await foldersAPI.getFolder(folderId)
+      setFolderDialog({
+        isOpen: true,
+        mode: 'rename',
+        folderId,
+        parentId: null,
+        initialName: folder.name,
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load folder')
+    }
+  }
+
+  const handleDeleteFolder = async (folderId: string) => {
+    if (!confirm('Are you sure you want to delete this folder? Prompts inside will not be deleted.')) {
+      return
+    }
+
+    try {
+      await foldersAPI.deleteFolder(folderId, false)
+      await loadFolders()
+      if (selectedFolderId === folderId) {
+        setSelectedFolderId(null)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete folder')
+      console.error('Failed to delete folder:', err)
+    }
+  }
+
+  const handleFolderDialogSubmit = async (name: string) => {
+    try {
+      if (folderDialog.mode === 'create') {
+        await foldersAPI.createFolder({
+          name,
+          parentId: folderDialog.parentId || undefined,
+        })
+      } else if (folderDialog.folderId) {
+        await foldersAPI.updateFolder(folderDialog.folderId, { name })
+      }
+      await loadFolders()
+      setFolderDialog({ ...folderDialog, isOpen: false })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save folder')
+      console.error('Failed to save folder:', err)
+    }
+  }
+
+  const handleFolderDialogClose = () => {
+    setFolderDialog({ ...folderDialog, isOpen: false })
+  }
+
+  // Filter prompts by selected folder
+  const filteredPrompts = selectedFolderId
+    ? prompts.filter(p => p.folder_id === selectedFolderId)
+    : prompts
+
   if (isLoading) {
     return (
       <div className="h-full flex items-center justify-center">
@@ -131,8 +235,41 @@ export function HomePage() {
         </div>
       )}
 
-      {/* Left Panel - Prompt List */}
-      <div className="w-1/3 border-r bg-background">
+      {/* Folder Dialog */}
+      <FolderDialog
+        isOpen={folderDialog.isOpen}
+        mode={folderDialog.mode}
+        initialName={folderDialog.initialName}
+        onClose={handleFolderDialogClose}
+        onSubmit={handleFolderDialogSubmit}
+      />
+
+      {/* Left Sidebar - Folder Tree */}
+      <div className="w-64 border-r bg-background flex flex-col">
+        <div className="flex items-center justify-between p-4 border-b">
+          <h2 className="text-lg font-semibold">Folders</h2>
+          <button
+            onClick={() => handleCreateFolder(null)}
+            className="px-2 py-1 text-sm text-blue-600 hover:text-blue-700"
+            title="New folder"
+          >
+            + New
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto">
+          <FolderTree
+            folders={folders}
+            selectedFolderId={selectedFolderId}
+            onSelectFolder={handleSelectFolder}
+            onCreateFolder={handleCreateFolder}
+            onRenameFolder={handleRenameFolder}
+            onDeleteFolder={handleDeleteFolder}
+          />
+        </div>
+      </div>
+
+      {/* Middle Panel - Prompt List */}
+      <div className="w-80 border-r bg-background">
         <div className="flex items-center justify-between p-4 border-b">
           <h2 className="text-lg font-semibold">Prompts</h2>
           <div className="flex gap-2">
@@ -152,7 +289,7 @@ export function HomePage() {
           </div>
         </div>
         <PromptList
-          prompts={prompts}
+          prompts={filteredPrompts}
           onSelectPrompt={handleSelectPrompt}
           onDeletePrompt={handleDeletePrompt}
           selectedPromptId={selectedPrompt?.id}
