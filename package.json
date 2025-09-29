@@ -1,0 +1,61 @@
+{
+  "name": "ai-prompt-management-library",
+  "version": "1.0.0",
+  "description": "A modern web-based tool for organizing, discovering, and managing AI prompt templates",
+  "private": true,
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "docker-compose up --build",
+    "dev:detached": "docker-compose up -d --build",
+    "down": "docker-compose down",
+    "clean": "docker-compose down -v --remove-orphans",
+    "logs": "docker-compose logs -f",
+    "setup": "npm run setup:deps && npm run setup:db",
+    "setup:deps": "npm install && npm run install:client && npm run install:server",
+    "setup:db": "docker-compose up -d postgres && sleep 10 && npm run migrate",
+    "install:client": "cd client && npm install",
+    "install:server": "cd server && npm install",
+    "migrate": "cd server && npm run migrate",
+    "seed": "cd server && npm run seed",
+    "reset:db": "docker-compose down postgres && docker volume rm proto-1simple-baseline_postgres_data && npm run setup:db",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "cd client && npm run build",
+    "build:server": "cd server && npm run build",
+    "test": "npm run test:client && npm run test:server",
+    "test:client": "cd client && npm run test",
+    "test:server": "cd server && npm run test",
+    "lint": "npm run lint:client && npm run lint:server",
+    "lint:client": "cd client && npm run lint",
+    "lint:server": "cd server && npm run lint",
+    "typecheck": "npm run typecheck:client && npm run typecheck:server",
+    "typecheck:client": "cd client && npm run typecheck",
+    "typecheck:server": "cd server && npm run typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^20.8.0",
+    "typescript": "^5.2.0"
+  },
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "."
+  },
+  "keywords": [
+    "ai",
+    "prompt",
+    "management",
+    "library",
+    "react",
+    "typescript",
+    "nodejs",
+    "postgresql"
+  ],
+  "author": "AI Prompt Management Library Team",
+  "license": "MIT"
+}
