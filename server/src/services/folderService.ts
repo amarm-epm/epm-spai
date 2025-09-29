@@ -1,0 +1,660 @@
+import { Pool, PoolClient } from 'pg';
+import { getDatabase } from '../database/connection';
+import { logger } from '../config/logger';
+import {
+  Folder,
+  FolderWithChildren,
+  CreateFolderInput,
+  UpdateFolderInput,
+  MoveFolderInput,
+  FolderQueryOptions,
+} from '../types/models';
+import { createError } from '../middleware/errorHandler';
+
+export class FolderService {
+  private db: Pool;
+
+  constructor() {
+    this.db = getDatabase();
+  }
+
+  /**
+   * Get folder tree for a user
+   */
+  async getFolderTree(userId: string, options: FolderQueryOptions = {}): Promise<FolderWithChildren[]> {
+    const {
+      maxDepth,
+      includeEmpty = true,
+      includeDeleted = false,
+    } = options;
+
+    const query = `
+      WITH RECURSIVE folder_tree AS (
+        -- Root folders
+        SELECT
+          f.id,
+          f.user_id,
+          f.parent_id,
+          f.name,
+          f.description,
+          f.path,
+          f.depth,
+          f.sort_order,
+          f.metadata,
+          f.is_deleted,
+          f.created_at,
+          f.updated_at,
+          0 as level,
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM prompts p
+            WHERE p.folder_id = f.id
+              AND p.user_id = $1
+              AND p.is_deleted = false
+          ), 0) as prompt_count
+        FROM folders f
+        WHERE f.user_id = $1
+          AND f.parent_id IS NULL
+          AND ($3::boolean = true OR f.is_deleted = false)
+
+        UNION ALL
+
+        -- Child folders
+        SELECT
+          f.id,
+          f.user_id,
+          f.parent_id,
+          f.name,
+          f.description,
+          f.path,
+          f.depth,
+          f.sort_order,
+          f.metadata,
+          f.is_deleted,
+          f.created_at,
+          f.updated_at,
+          ft.level + 1,
+          COALESCE((
+            SELECT COUNT(*)::int
+            FROM prompts p
+            WHERE p.folder_id = f.id
+              AND p.user_id = $1
+              AND p.is_deleted = false
+          ), 0) as prompt_count
+        FROM folders f
+        INNER JOIN folder_tree ft ON f.parent_id = ft.id
+        WHERE f.user_id = $1
+          AND ($3::boolean = true OR f.is_deleted = false)
+          AND ($2::int IS NULL OR ft.level < $2)
+      )
+      SELECT * FROM folder_tree
+      WHERE ($4::boolean = true OR prompt_count > 0 OR id IN (
+        SELECT DISTINCT parent_id
+        FROM folders
+        WHERE user_id = $1 AND parent_id IS NOT NULL AND is_deleted = false
+      ))
+      ORDER BY level, sort_order, name;
+    `;
+
+    try {
+      const result = await this.db.query(query, [userId, maxDepth, includeDeleted, includeEmpty]);
+
+      // Build tree structure
+      const foldersMap = new Map<string, FolderWithChildren>();
+      const rootFolders: FolderWithChildren[] = [];
+
+      // First pass: create all folder objects
+      result.rows.forEach(row => {
+        const folder: FolderWithChildren = {
+          id: row.id,
+          userId: row.user_id,
+          parentId: row.parent_id,
+          name: row.name,
+          description: row.description,
+          path: row.path,
+          depth: row.depth,
+          sortOrder: row.sort_order,
+          metadata: row.metadata,
+          isDeleted: row.is_deleted,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          children: [],
+          promptCount: row.prompt_count,
+        };
+        foldersMap.set(folder.id, folder);
+      });
+
+      // Second pass: build parent-child relationships
+      foldersMap.forEach(folder => {
+        if (folder.parentId) {
+          const parent = foldersMap.get(folder.parentId);
+          if (parent) {
+            parent.children!.push(folder);
+          }
+        } else {
+          rootFolders.push(folder);
+        }
+      });
+
+      // Sort children by sortOrder and name
+      const sortChildren = (folders: FolderWithChildren[]) => {
+        folders.forEach(folder => {
+          if (folder.children && folder.children.length > 0) {
+            folder.children.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name));
+            sortChildren(folder.children);
+          }
+        });
+      };
+
+      sortChildren(rootFolders);
+      return rootFolders;
+
+    } catch (error) {
+      logger.error('Error fetching folder tree:', error);
+      throw createError('Failed to fetch folder tree', 500);
+    }
+  }
+
+  /**
+   * Get folder by ID
+   */
+  async getFolderById(id: string, userId: string): Promise<FolderWithChildren | null> {
+    const query = `
+      SELECT
+        f.id,
+        f.user_id,
+        f.parent_id,
+        f.name,
+        f.description,
+        f.path,
+        f.depth,
+        f.sort_order,
+        f.metadata,
+        f.is_deleted,
+        f.created_at,
+        f.updated_at,
+        COALESCE((
+          SELECT COUNT(*)::int
+          FROM prompts p
+          WHERE p.folder_id = f.id
+            AND p.user_id = $2
+            AND p.is_deleted = false
+        ), 0) as prompt_count
+      FROM folders f
+      WHERE f.id = $1 AND f.user_id = $2 AND f.is_deleted = false;
+    `;
+
+    try {
+      const result = await this.db.query(query, [id, userId]);
+
+      if (result.rows.length === 0) {
+        return null;
+      }
+
+      const row = result.rows[0];
+      return {
+        id: row.id,
+        userId: row.user_id,
+        parentId: row.parent_id,
+        name: row.name,
+        description: row.description,
+        path: row.path,
+        depth: row.depth,
+        sortOrder: row.sort_order,
+        metadata: row.metadata,
+        isDeleted: row.is_deleted,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        promptCount: row.prompt_count,
+      };
+
+    } catch (error) {
+      logger.error('Error fetching folder by ID:', error);
+      throw createError('Failed to fetch folder', 500);
+    }
+  }
+
+  /**
+   * Create a new folder
+   */
+  async createFolder(userId: string, input: CreateFolderInput): Promise<Folder> {
+    const client = await this.db.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      // Validate parent folder exists and belongs to user
+      if (input.parentId) {
+        const parentCheck = await client.query(
+          'SELECT id, depth FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+          [input.parentId, userId]
+        );
+
+        if (parentCheck.rows.length === 0) {
+          throw createError('Parent folder not found', 404);
+        }
+
+        const parentDepth = parentCheck.rows[0].depth;
+        if (parentDepth >= 19) { // Max depth is 20, so parent can be at most 19
+          throw createError('Maximum folder depth exceeded', 422);
+        }
+      }
+
+      // Check for duplicate names at the same level
+      const duplicateCheck = await client.query(`
+        SELECT id FROM folders
+        WHERE user_id = $1
+          AND name = $2
+          AND parent_id ${input.parentId ? '= $3' : 'IS NULL'}
+          AND is_deleted = false
+      `, input.parentId ? [userId, input.name, input.parentId] : [userId, input.name]);
+
+      if (duplicateCheck.rows.length > 0) {
+        throw createError('A folder with this name already exists at this location', 409);
+      }
+
+      // Insert new folder
+      const insertQuery = `
+        INSERT INTO folders (user_id, parent_id, name, description, sort_order, metadata)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
+      `;
+
+      const result = await client.query(insertQuery, [
+        userId,
+        input.parentId || null,
+        input.name,
+        input.description || null,
+        input.sortOrder || 0,
+        input.metadata || {},
+      ]);
+
+      await client.query('COMMIT');
+
+      const row = result.rows[0];
+      return {
+        id: row.id,
+        userId: row.user_id,
+        parentId: row.parent_id,
+        name: row.name,
+        description: row.description,
+        path: row.path,
+        depth: row.depth,
+        sortOrder: row.sort_order,
+        metadata: row.metadata,
+        isDeleted: row.is_deleted,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+
+    } catch (error) {
+      await client.query('ROLLBACK');
+
+      if (error.message.includes('Circular reference detected')) {
+        throw createError('Circular reference detected in folder hierarchy', 422);
+      }
+
+      if (error.statusCode) {
+        throw error; // Re-throw our custom errors
+      }
+
+      logger.error('Error creating folder:', error);
+      throw createError('Failed to create folder', 500);
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Update folder
+   */
+  async updateFolder(id: string, userId: string, input: UpdateFolderInput): Promise<Folder> {
+    const client = await this.db.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      // Check if folder exists and belongs to user
+      const existingFolder = await client.query(
+        'SELECT id, parent_id, name FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+        [id, userId]
+      );
+
+      if (existingFolder.rows.length === 0) {
+        throw createError('Folder not found', 404);
+      }
+
+      // Check for duplicate names if name is being changed
+      if (input.name && input.name !== existingFolder.rows[0].name) {
+        const duplicateCheck = await client.query(`
+          SELECT id FROM folders
+          WHERE user_id = $1
+            AND name = $2
+            AND parent_id ${existingFolder.rows[0].parent_id ? '= $3' : 'IS NULL'}
+            AND id != $4
+            AND is_deleted = false
+        `, existingFolder.rows[0].parent_id
+          ? [userId, input.name, existingFolder.rows[0].parent_id, id]
+          : [userId, input.name, id]
+        );
+
+        if (duplicateCheck.rows.length > 0) {
+          throw createError('A folder with this name already exists at this location', 409);
+        }
+      }
+
+      // Build update query dynamically
+      const updates: string[] = [];
+      const values: any[] = [id, userId];
+      let paramCounter = 3;
+
+      if (input.name !== undefined) {
+        updates.push(`name = $${paramCounter++}`);
+        values.push(input.name);
+      }
+
+      if (input.description !== undefined) {
+        updates.push(`description = $${paramCounter++}`);
+        values.push(input.description);
+      }
+
+      if (input.metadata !== undefined) {
+        updates.push(`metadata = $${paramCounter++}`);
+        values.push(input.metadata);
+      }
+
+      if (updates.length === 0) {
+        throw createError('No valid fields to update', 400);
+      }
+
+      const updateQuery = `
+        UPDATE folders
+        SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1 AND user_id = $2 AND is_deleted = false
+        RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
+      `;
+
+      const result = await client.query(updateQuery, values);
+
+      await client.query('COMMIT');
+
+      const row = result.rows[0];
+      return {
+        id: row.id,
+        userId: row.user_id,
+        parentId: row.parent_id,
+        name: row.name,
+        description: row.description,
+        path: row.path,
+        depth: row.depth,
+        sortOrder: row.sort_order,
+        metadata: row.metadata,
+        isDeleted: row.is_deleted,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+
+    } catch (error) {
+      await client.query('ROLLBACK');
+
+      if (error.statusCode) {
+        throw error;
+      }
+
+      logger.error('Error updating folder:', error);
+      throw createError('Failed to update folder', 500);
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Move folder to different parent
+   */
+  async moveFolder(id: string, userId: string, input: MoveFolderInput): Promise<Folder> {
+    const client = await this.db.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      // Check if folder exists and belongs to user
+      const existingFolder = await client.query(
+        'SELECT id, parent_id, name FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+        [id, userId]
+      );
+
+      if (existingFolder.rows.length === 0) {
+        throw createError('Folder not found', 404);
+      }
+
+      // Validate new parent folder if specified
+      if (input.parentId) {
+        // Check if new parent exists and belongs to user
+        const parentCheck = await client.query(
+          'SELECT id, depth FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+          [input.parentId, userId]
+        );
+
+        if (parentCheck.rows.length === 0) {
+          throw createError('Parent folder not found', 404);
+        }
+
+        // Prevent moving folder to itself or its descendant
+        if (input.parentId === id) {
+          throw createError('Cannot move folder to itself', 422);
+        }
+
+        // Check if new parent would create excessive depth
+        const maxChildDepth = await client.query(`
+          WITH RECURSIVE folder_descendants AS (
+            SELECT id, depth, 0 as descendant_depth
+            FROM folders
+            WHERE id = $1
+
+            UNION ALL
+
+            SELECT f.id, f.depth, fd.descendant_depth + 1
+            FROM folders f
+            INNER JOIN folder_descendants fd ON f.parent_id = fd.id
+            WHERE fd.descendant_depth < 20
+          )
+          SELECT MAX(descendant_depth) as max_descendant_depth
+          FROM folder_descendants;
+        `, [id]);
+
+        const parentDepth = parentCheck.rows[0].depth;
+        const maxDescendantDepth = maxChildDepth.rows[0].max_descendant_depth || 0;
+
+        if (parentDepth + maxDescendantDepth + 1 > 20) {
+          throw createError('Move would exceed maximum folder depth', 422);
+        }
+      }
+
+      // Check for duplicate names at the new location
+      if (input.parentId !== existingFolder.rows[0].parent_id) {
+        const duplicateCheck = await client.query(`
+          SELECT id FROM folders
+          WHERE user_id = $1
+            AND name = $2
+            AND parent_id ${input.parentId ? '= $3' : 'IS NULL'}
+            AND id != $4
+            AND is_deleted = false
+        `, input.parentId
+          ? [userId, existingFolder.rows[0].name, input.parentId, id]
+          : [userId, existingFolder.rows[0].name, id]
+        );
+
+        if (duplicateCheck.rows.length > 0) {
+          throw createError('A folder with this name already exists at the destination', 409);
+        }
+      }
+
+      // Build update query
+      const updates: string[] = [];
+      const values: any[] = [id, userId];
+      let paramCounter = 3;
+
+      if (input.parentId !== undefined) {
+        updates.push(`parent_id = $${paramCounter++}`);
+        values.push(input.parentId);
+      }
+
+      if (input.sortOrder !== undefined) {
+        updates.push(`sort_order = $${paramCounter++}`);
+        values.push(input.sortOrder);
+      }
+
+      if (updates.length === 0) {
+        throw createError('No valid fields to update', 400);
+      }
+
+      const updateQuery = `
+        UPDATE folders
+        SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP
+        WHERE id = $1 AND user_id = $2 AND is_deleted = false
+        RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
+      `;
+
+      const result = await client.query(updateQuery, values);
+
+      await client.query('COMMIT');
+
+      const row = result.rows[0];
+      return {
+        id: row.id,
+        userId: row.user_id,
+        parentId: row.parent_id,
+        name: row.name,
+        description: row.description,
+        path: row.path,
+        depth: row.depth,
+        sortOrder: row.sort_order,
+        metadata: row.metadata,
+        isDeleted: row.is_deleted,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+
+    } catch (error) {
+      await client.query('ROLLBACK');
+
+      if (error.message.includes('Circular reference detected')) {
+        throw createError('Circular reference detected in folder hierarchy', 422);
+      }
+
+      if (error.statusCode) {
+        throw error;
+      }
+
+      logger.error('Error moving folder:', error);
+      throw createError('Failed to move folder', 500);
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Delete folder (soft delete)
+   */
+  async deleteFolder(id: string, userId: string, force = false): Promise<void> {
+    const client = await this.db.connect();
+
+    try {
+      await client.query('BEGIN');
+
+      // Check if folder exists and belongs to user
+      const existingFolder = await client.query(
+        'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+        [id, userId]
+      );
+
+      if (existingFolder.rows.length === 0) {
+        throw createError('Folder not found', 404);
+      }
+
+      // Check if folder has child folders
+      const childFolders = await client.query(
+        'SELECT COUNT(*) as count FROM folders WHERE parent_id = $1 AND user_id = $2 AND is_deleted = false',
+        [id, userId]
+      );
+
+      if (parseInt(childFolders.rows[0].count) > 0) {
+        throw createError('Cannot delete folder that contains subfolders', 422);
+      }
+
+      // Check if folder has prompts (unless force delete)
+      if (!force) {
+        const prompts = await client.query(
+          'SELECT COUNT(*) as count FROM prompts WHERE folder_id = $1 AND user_id = $2 AND is_deleted = false',
+          [id, userId]
+        );
+
+        if (parseInt(prompts.rows[0].count) > 0) {
+          throw createError('Cannot delete folder that contains prompts. Use force=true to delete anyway.', 422);
+        }
+      }
+
+      // Soft delete the folder
+      await client.query(
+        'UPDATE folders SET is_deleted = true, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2',
+        [id, userId]
+      );
+
+      // If force delete, move prompts to root (no folder)
+      if (force) {
+        await client.query(
+          'UPDATE prompts SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE folder_id = $1 AND user_id = $2',
+          [id, userId]
+        );
+      }
+
+      await client.query('COMMIT');
+
+    } catch (error) {
+      await client.query('ROLLBACK');
+
+      if (error.statusCode) {
+        throw error;
+      }
+
+      logger.error('Error deleting folder:', error);
+      throw createError('Failed to delete folder', 500);
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Get folder path breadcrumbs
+   */
+  async getFolderPath(id: string, userId: string): Promise<Array<{ id: string; name: string }>> {
+    const query = `
+      WITH RECURSIVE folder_path AS (
+        -- Start with the target folder
+        SELECT id, parent_id, name, 0 as level
+        FROM folders
+        WHERE id = $1 AND user_id = $2 AND is_deleted = false
+
+        UNION ALL
+
+        -- Recursively get parent folders
+        SELECT f.id, f.parent_id, f.name, fp.level + 1
+        FROM folders f
+        INNER JOIN folder_path fp ON f.id = fp.parent_id
+        WHERE f.user_id = $2 AND f.is_deleted = false AND fp.level < 20
+      )
+      SELECT id, name
+      FROM folder_path
+      ORDER BY level DESC;
+    `;
+
+    try {
+      const result = await this.db.query(query, [id, userId]);
+      return result.rows.map(row => ({ id: row.id, name: row.name }));
+
+    } catch (error) {
+      logger.error('Error fetching folder path:', error);
+      throw createError('Failed to fetch folder path', 500);
+    }
+  }
+}
