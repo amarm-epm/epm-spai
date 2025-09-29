@@ -7,6 +7,7 @@ export function apiPromptToPrompt(apiPrompt: ApiPrompt): Prompt {
     title: apiPrompt.title,
     content: apiPrompt.content,
     description: apiPrompt.description || '',
+    folder_id: apiPrompt.folderId || undefined,
     created_at: apiPrompt.createdAt,
     updated_at: apiPrompt.updatedAt,
   }

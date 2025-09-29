@@ -40,3 +40,41 @@ Based on the project specification:
 4. Tagging system for cross-boundary categorization
 5. Unsaved changes indicators
 6. Syntax highlighting for prompt content
+
+## Testing Strategy
+
+### Playwright MCP for E2E Testing
+
+Use Playwright MCP tools proactively during development:
+
+**When to use:**
+- After implementing new UI features
+- When debugging frontend issues
+- Before creating pull requests
+- When integration between frontend/backend changes
+
+**How to use:**
+1. `browser_navigate` - Open the application
+2. `browser_snapshot` - Capture accessible page state (better than screenshots)
+3. `browser_click`, `browser_type` - Interact with elements
+4. `browser_console_messages` - Check for JavaScript errors
+5. `browser_network_requests` - Verify API calls
+
+**Testing workflow:**
+- Start local dev servers (frontend + backend)
+- Use Playwright to validate user workflows
+- Check console for errors
+- Verify network requests succeed
+- Document findings in retrospectives
+
+**Example workflow:**
+```bash
+# Start servers
+npm run dev # in both client/ and server/
+
+# Then use Playwright MCP:
+# - Navigate to http://localhost:5173
+# - Snapshot page state
+# - Test CRUD operations
+# - Verify API calls and console
+```

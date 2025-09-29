@@ -5,6 +5,7 @@ export interface Prompt {
   title: string
   content: string
   description?: string
+  folder_id?: string
   created_at: string
   updated_at: string
 }
