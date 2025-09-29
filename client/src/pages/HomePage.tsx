@@ -56,8 +56,9 @@ export function HomePage() {
       const folderTree = await foldersAPI.getFolderTree()
       setFolders(folderTree)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load folders')
-      console.error('Failed to load folders:', err)
+      // Gracefully handle folder loading errors - folders are optional
+      console.warn('Failed to load folders:', err)
+      setFolders([]) // Show empty folder tree instead of error
     }
   }
 
