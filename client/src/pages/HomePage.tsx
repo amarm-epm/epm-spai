@@ -1,40 +1,36 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { PromptList, Prompt } from '@/components/prompts/PromptList'
 import { PromptEditor } from '@/components/prompts/PromptEditor'
-
-// Mock data for MVP
-const initialPrompts: Prompt[] = [
-  {
-    id: '1',
-    title: 'Welcome Message',
-    content: 'Hello {{name}}, welcome to the AI Prompt Management Library! This is your personalized workspace for managing AI prompts.',
-    description: 'A friendly welcome message for new users',
-    created_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-    updated_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-  },
-  {
-    id: '2',
-    title: 'Code Review Assistant',
-    content: 'Please review this {{language}} code and provide feedback on:\n\n1. Code quality and best practices\n2. Potential bugs or issues\n3. Performance optimizations\n4. Readability improvements\n\nCode:\n```{{language}}\n{{code}}\n```',
-    description: 'Template for code review assistance',
-    created_at: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(),
-    updated_at: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-  },
-  {
-    id: '3',
-    title: 'Meeting Summary',
-    content: 'Based on the following meeting notes, please create a concise summary including:\n\n- Key decisions made\n- Action items with owners\n- Next steps\n- Important dates/deadlines\n\nMeeting Notes:\n{{notes}}',
-    description: 'Generate structured meeting summaries',
-    created_at: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString(),
-    updated_at: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-  }
-]
+import { promptsAPI } from '@/api/prompts'
+import { apiPromptToPrompt, promptToCreatePromptData, promptToUpdatePromptData } from '@/utils/promptUtils'
 
 export function HomePage() {
-  const [prompts, setPrompts] = useState<Prompt[]>(initialPrompts)
+  const [prompts, setPrompts] = useState<Prompt[]>([])
   const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  // Load prompts from API on component mount
+  useEffect(() => {
+    loadPrompts()
+  }, [])
+
+  const loadPrompts = async () => {
+    try {
+      setIsLoading(true)
+      setError(null)
+      const apiPrompts = await promptsAPI.getPrompts()
+      const convertedPrompts = apiPrompts.map(apiPromptToPrompt)
+      setPrompts(convertedPrompts)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load prompts')
+      console.error('Failed to load prompts:', err)
+    } finally {
+      setIsLoading(false)
+    }
+  }
 
   const handleSelectPrompt = (prompt: Prompt) => {
     setSelectedPrompt(prompt)
@@ -42,41 +38,47 @@ export function HomePage() {
     setIsCreating(false)
   }
 
-  const handleDeletePrompt = (id: string) => {
-    if (confirm('Are you sure you want to delete this prompt?')) {
+  const handleDeletePrompt = async (id: string) => {
+    if (!confirm('Are you sure you want to delete this prompt?')) {
+      return
+    }
+
+    try {
+      await promptsAPI.deletePrompt(id)
       setPrompts(prev => prev.filter(p => p.id !== id))
       if (selectedPrompt?.id === id) {
         setSelectedPrompt(null)
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete prompt')
+      console.error('Failed to delete prompt:', err)
     }
   }
 
-  const handleSavePrompt = (promptData: Omit<Prompt, 'id' | 'created_at' | 'updated_at'>) => {
-    const now = new Date().toISOString()
+  const handleSavePrompt = async (promptData: Omit<Prompt, 'id' | 'created_at' | 'updated_at'>) => {
+    try {
+      if (isCreating) {
+        // Create new prompt
+        const createData = promptToCreatePromptData(promptData)
+        const apiPrompt = await promptsAPI.createPrompt(createData)
+        const newPrompt = apiPromptToPrompt(apiPrompt)
+        setPrompts(prev => [newPrompt, ...prev])
+        setSelectedPrompt(newPrompt)
+      } else if (selectedPrompt) {
+        // Update existing prompt
+        const updateData = promptToUpdatePromptData(promptData)
+        const apiPrompt = await promptsAPI.updatePrompt(selectedPrompt.id, updateData)
+        const updatedPrompt = apiPromptToPrompt(apiPrompt)
+        setPrompts(prev => prev.map(p => p.id === selectedPrompt.id ? updatedPrompt : p))
+        setSelectedPrompt(updatedPrompt)
+      }
 
-    if (isCreating) {
-      // Create new prompt
-      const newPrompt: Prompt = {
-        ...promptData,
-        id: Date.now().toString(),
-        created_at: now,
-        updated_at: now,
-      }
-      setPrompts(prev => [newPrompt, ...prev])
-      setSelectedPrompt(newPrompt)
-    } else if (selectedPrompt) {
-      // Update existing prompt
-      const updatedPrompt: Prompt = {
-        ...selectedPrompt,
-        ...promptData,
-        updated_at: now,
-      }
-      setPrompts(prev => prev.map(p => p.id === selectedPrompt.id ? updatedPrompt : p))
-      setSelectedPrompt(updatedPrompt)
+      setIsEditing(false)
+      setIsCreating(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save prompt')
+      console.error('Failed to save prompt:', err)
     }
-
-    setIsEditing(false)
-    setIsCreating(false)
   }
 
   const handleCancelEdit = () => {
@@ -97,18 +99,57 @@ export function HomePage() {
     }
   }
 
+  if (isLoading) {
+    return (
+      <div className="h-full flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Loading prompts...</p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="h-full flex">
+      {/* Error banner */}
+      {error && (
+        <div className="absolute top-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-10">
+          <div className="flex">
+            <div>
+              <p className="text-sm">{error}</p>
+            </div>
+            <div>
+              <button
+                onClick={() => setError(null)}
+                className="ml-4 text-red-700 hover:text-red-900"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Left Panel - Prompt List */}
       <div className="w-1/3 border-r bg-background">
         <div className="flex items-center justify-between p-4 border-b">
           <h2 className="text-lg font-semibold">Prompts</h2>
-          <button
-            onClick={handleStartCreate}
-            className="px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700"
-          >
-            + New
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={loadPrompts}
+              className="px-3 py-1 text-sm text-muted-foreground hover:text-foreground border rounded"
+              title="Refresh"
+            >
+              ↻
+            </button>
+            <button
+              onClick={handleStartCreate}
+              className="px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700"
+            >
+              + New
+            </button>
+          </div>
         </div>
         <PromptList
           prompts={prompts}
