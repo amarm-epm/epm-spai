@@ -10,6 +10,9 @@ echo "🧪 Testing AI Prompt Management Library API"
 echo "==============================================="
 echo "Base URL: $BASE_URL"
 echo ""
+echo -e "${YELLOW}⚠️  NOTE: This project is in early development.${NC}"
+echo -e "${YELLOW}   Most endpoints will return 404 until implemented.${NC}"
+echo ""
 
 # Colors for output
 RED='\033[0;31m'
@@ -70,8 +73,19 @@ fi
 echo -e "${GREEN}✅ Server is running${NC}"
 echo ""
 
-# Test Health Check
-test_endpoint "GET" "/health" "" "Health check (should work without API prefix)"
+# Test Health Check (direct endpoint, not under /api)
+echo -e "${BLUE}Testing:${NC} Health check (direct endpoint)"
+echo -e "${YELLOW}GET${NC} $BASE_URL/health"
+response=$(curl -s -w "HTTPSTATUS:%{http_code}" -X "GET" "$BASE_URL/health")
+http_code=$(echo $response | tr -d '\n' | sed -e 's/.*HTTPSTATUS://')
+body=$(echo $response | sed -E 's/HTTPSTATUS:[0-9]{3}$//')
+if [[ $http_code -ge 200 && $http_code -lt 300 ]]; then
+    echo -e "${GREEN}✓ HTTP $http_code${NC}"
+else
+    echo -e "${RED}✗ HTTP $http_code${NC}"
+fi
+echo "$body" | python3 -m json.tool 2>/dev/null || echo "$body"
+echo ""
 
 # Test API Info
 test_endpoint "GET" "" "" "API information"
