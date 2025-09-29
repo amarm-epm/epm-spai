@@ -1,5 +1,5 @@
 import { createClient, RedisClientType } from 'redis';
-import { logger } from '@/config/logger';
+import { logger } from './logger';
 
 let redisClient: RedisClientType;
 
