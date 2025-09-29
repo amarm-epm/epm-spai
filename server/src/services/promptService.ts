@@ -13,10 +13,13 @@ import {
 import { createError } from '../middleware/errorHandler';
 
 export class PromptService {
-  private db: Pool;
+  private db: Pool | null = null;
 
-  constructor() {
-    this.db = getDatabase();
+  private getDB(): Pool {
+    if (!this.db) {
+      this.db = getDatabase();
+    }
+    return this.db;
   }
 
   /**
@@ -110,7 +113,7 @@ export class PromptService {
 
     // Get total count
     const countQuery = `SELECT COUNT(DISTINCT p.id) as total ${baseQuery}`;
-    const countResult = await this.db.query(countQuery, values);
+    const countResult = await this.getDB().query(countQuery, values);
     const total = parseInt(countResult.rows[0].total);
 
     // Get prompts with pagination
@@ -143,7 +146,7 @@ export class PromptService {
     values.push(limit, offset);
 
     try {
-      const result = await this.db.query(dataQuery, values);
+      const result = await this.getDB().query(dataQuery, values);
 
       // Get tags for each prompt
       const promptIds = result.rows.map(row => row.id);
@@ -163,7 +166,7 @@ export class PromptService {
           ORDER BY t.name
         `;
 
-        const tagsResult = await this.db.query(tagsQuery, [promptIds]);
+        const tagsResult = await this.getDB().query(tagsQuery, [promptIds]);
 
         tagsResult.rows.forEach(row => {
           if (!tagsMap.has(row.prompt_id)) {
@@ -249,7 +252,7 @@ export class PromptService {
     `;
 
     try {
-      const result = await this.db.query(query, [id, userId]);
+      const result = await this.getDB().query(query, [id, userId]);
 
       if (result.rows.length === 0) {
         return null;
@@ -270,7 +273,7 @@ export class PromptService {
         ORDER BY t.name
       `;
 
-      const tagsResult = await this.db.query(tagsQuery, [id]);
+      const tagsResult = await this.getDB().query(tagsQuery, [id]);
 
       return {
         id: row.id,
@@ -318,7 +321,7 @@ export class PromptService {
    * Create a new prompt
    */
   async createPrompt(userId: string, input: CreatePromptInput): Promise<PromptWithTags> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -430,7 +433,7 @@ export class PromptService {
    * Update prompt
    */
   async updatePrompt(id: string, userId: string, input: UpdatePromptInput): Promise<PromptWithTags> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -618,7 +621,7 @@ export class PromptService {
    */
   async deletePrompt(id: string, userId: string): Promise<void> {
     try {
-      const result = await this.db.query(
+      const result = await this.getDB().query(
         'UPDATE prompts SET is_deleted = true, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2 AND is_deleted = false',
         [id, userId]
       );
@@ -641,7 +644,7 @@ export class PromptService {
    * Duplicate prompt
    */
   async duplicatePrompt(id: string, userId: string, title?: string, folderId?: string): Promise<PromptWithTags> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -742,7 +745,7 @@ export class PromptService {
    */
   async trackUsage(id: string, userId: string): Promise<void> {
     try {
-      const result = await this.db.query(
+      const result = await this.getDB().query(
         `UPDATE prompts
          SET usage_count = usage_count + 1,
              last_used_at = CURRENT_TIMESTAMP,
@@ -769,7 +772,7 @@ export class PromptService {
    * Bulk update prompts
    */
   async bulkUpdate(userId: string, input: BulkUpdateInput): Promise<{ updated: number }> {
-    const client = await this.db.connect();
+    const client = await this.getDB().connect();
 
     try {
       await client.query('BEGIN');
@@ -867,7 +870,7 @@ export class PromptService {
    */
   async bulkDelete(userId: string, input: BulkDeleteInput): Promise<{ deleted: number }> {
     try {
-      const result = await this.db.query(
+      const result = await this.getDB().query(
         `UPDATE prompts
          SET is_deleted = true, updated_at = CURRENT_TIMESTAMP
          WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false`,

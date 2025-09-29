@@ -17,7 +17,7 @@ import { connectRedis } from './config/redis';
 import authRoutes from './routes/auth';
 import userRoutes from './routes/users';
 import folderRoutes from './routes/folders';
-import promptRoutes from './routes/prompts-simple';
+import promptRoutes from './routes/prompts';
 import tagRoutes from './routes/tags';
 import searchRoutes from './routes/search';
 
@@ -71,114 +71,12 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// Simple prompt storage for MVP
-let prompts: any[] = [
-  {
-    id: '1',
-    title: 'Welcome Prompt',
-    content: 'Hello {{name}}, welcome to the AI Prompt Management Library!',
-    description: 'A friendly welcome message',
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  }
-];
 
-// Prompts CRUD endpoints (inline for MVP)
-app.get('/api/prompts', (_req, res) => {
-  res.json({
-    success: true,
-    data: prompts,
-    meta: {
-      timestamp: new Date().toISOString(),
-      total: prompts.length,
-    }
-  });
-});
-
-app.get('/api/prompts/:id', (req, res) => {
-  const prompt = prompts.find(p => p.id === req.params.id);
-  if (!prompt) {
-    return res.status(404).json({
-      success: false,
-      error: { message: 'Prompt not found', code: 'NOT_FOUND' },
-      timestamp: new Date().toISOString()
-    });
-  }
-
-  res.json({
-    success: true,
-    data: prompt,
-    meta: { timestamp: new Date().toISOString() }
-  });
-});
-
-app.post('/api/prompts', (req, res) => {
-  const newPrompt = {
-    id: (prompts.length + 1).toString(),
-    title: req.body.title || 'Untitled Prompt',
-    content: req.body.content || '',
-    description: req.body.description || '',
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  };
-
-  prompts.push(newPrompt);
-
-  res.status(201).json({
-    success: true,
-    data: newPrompt,
-    meta: { timestamp: new Date().toISOString() }
-  });
-});
-
-app.put('/api/prompts/:id', (req, res) => {
-  const index = prompts.findIndex(p => p.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({
-      success: false,
-      error: { message: 'Prompt not found', code: 'NOT_FOUND' },
-      timestamp: new Date().toISOString()
-    });
-  }
-
-  prompts[index] = {
-    ...prompts[index],
-    title: req.body.title || prompts[index].title,
-    content: req.body.content || prompts[index].content,
-    description: req.body.description || prompts[index].description,
-    updated_at: new Date().toISOString(),
-  };
-
-  res.json({
-    success: true,
-    data: prompts[index],
-    meta: { timestamp: new Date().toISOString() }
-  });
-});
-
-app.delete('/api/prompts/:id', (req, res) => {
-  const index = prompts.findIndex(p => p.id === req.params.id);
-  if (index === -1) {
-    return res.status(404).json({
-      success: false,
-      error: { message: 'Prompt not found', code: 'NOT_FOUND' },
-      timestamp: new Date().toISOString()
-    });
-  }
-
-  prompts.splice(index, 1);
-
-  res.json({
-    success: true,
-    meta: { timestamp: new Date().toISOString() }
-  });
-});
-
-// API routes (commented out for MVP - using inline routes instead)
+// API routes
 // app.use('/api/auth', authRoutes);
 // app.use('/api/users', userRoutes);
 // app.use('/api/folders', folderRoutes);
-// app.use('/api/prompts', promptRoutes);
+app.use('/api/prompts', promptRoutes);
 // app.use('/api/tags', tagRoutes);
 // app.use('/api/search', searchRoutes);
 
