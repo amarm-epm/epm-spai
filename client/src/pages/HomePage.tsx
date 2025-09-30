@@ -7,6 +7,7 @@ import { TagBadge } from '@/components/tags/TagBadge'
 import { SearchBar } from '@/components/search/SearchBar'
 import { SearchResults } from '@/components/search/SearchResults'
 import { DndProvider } from '@/components/dnd/DndProvider'
+import { StatusBar } from '@/components/layout/StatusBar'
 import { promptsAPI } from '@/api/prompts'
 import { foldersAPI, ApiFolder } from '@/api/folders'
 import { tagsAPI, ApiTag } from '@/api/tags'
@@ -350,7 +351,8 @@ export function HomePage() {
 
   return (
     <DndProvider onPromptMove={handlePromptMove}>
-      <div className="h-full flex">
+      <div className="h-full flex flex-col">
+      <div className="flex-1 flex overflow-hidden">
         {/* Error banner */}
         {error && (
           <div className="absolute top-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-10">
@@ -557,6 +559,8 @@ export function HomePage() {
           </div>
         )}
       </div>
+      </div>
+      <StatusBar />
       </div>
     </DndProvider>
   )
