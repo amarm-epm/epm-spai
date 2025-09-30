@@ -20,6 +20,7 @@ export function promptToCreatePromptData(prompt: Omit<Prompt, 'id' | 'created_at
     content: prompt.content,
     description: prompt.description || undefined,
     tags: prompt.tags || undefined,
+    folderId: prompt.folder_id || undefined,
   }
 }
 
@@ -29,5 +30,6 @@ export function promptToUpdatePromptData(prompt: Omit<Prompt, 'id' | 'created_at
     content: prompt.content,
     description: prompt.description || undefined,
     tags: prompt.tags || undefined,
+    folderId: prompt.folder_id || undefined,
   }
 }

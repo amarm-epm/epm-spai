@@ -24,12 +24,16 @@ export interface CreatePromptData {
   title: string
   content: string
   description?: string
+  tags?: string[]
+  folderId?: string | null
 }
 
 export interface UpdatePromptData {
   title?: string
   content?: string
   description?: string
+  tags?: string[]
+  folderId?: string | null
 }
 
 class PromptsAPI {
