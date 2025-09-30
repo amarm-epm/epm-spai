@@ -4,7 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This repository is for an AI Prompt Management Library - a web-based tool for organizing, discovering, and managing AI prompt templates. The project is currently in the initial planning phase with a project specification document located in `docs/project-idea-example.md`.
+This repository is for an AI Prompt Management Library - a web-based tool for organizing, discovering, and managing AI prompt templates.
+
+**Project Documentation:** `docs/` - Organized documentation covering planning, API, database, frontend, guides, and testing. Start with `docs/README.md` for navigation.
+
+**Key Documents:**
+- Project Vision: `docs/planning/project-idea-example.md`
+- Technical Architecture: `docs/planning/technical-architecture-specification.md`
+- API Specification: `docs/api/api-specification.md`
+- Database Schema: `docs/database/database-schema-specification.md`
 
 ## Project Vision
 
@@ -17,10 +25,22 @@ The application is designed to be a modern prompt management tool with:
 
 ## Development Status
 
-This is a greenfield project. When implementing:
-1. Review the project specification in `docs/project-idea-example.md` before starting development
-2. The application should focus on user-friendly prompt organization and discovery
-3. Core features include folder navigation, search, tagging, and prompt editing
+**Current Status:** Active development with core features implemented.
+
+**Completed Features:**
+- ✅ Backend API with PostgreSQL database
+- ✅ Folder management (create, read, update, delete)
+- ✅ Prompt CRUD operations
+- ✅ Tagging system
+- ✅ Search functionality with autocomplete
+- ✅ Frontend React application with TypeScript
+- ✅ E2E testing completed (100% pass rate)
+
+**When implementing new features:**
+1. Review relevant documentation in `docs/` directory
+2. Check `docs/api/api-specification.md` for API contracts
+3. Follow component patterns in `docs/frontend/frontend-component-architecture-specification.md`
+4. Update documentation after implementing changes
 
 ## Architecture Considerations
 
@@ -65,12 +85,12 @@ Use Playwright MCP tools proactively during development:
 - Use Playwright to validate user workflows
 - Check console for errors
 - Verify network requests succeed
-- Document findings in retrospectives
+- Document findings in `docs/testing/`
 
 **Example workflow:**
 ```bash
-# Start servers
-npm run dev # in both client/ and server/
+# Start servers (Docker Compose)
+docker-compose up -d
 
 # Then use Playwright MCP:
 # - Navigate to http://localhost:5173
@@ -78,3 +98,7 @@ npm run dev # in both client/ and server/
 # - Test CRUD operations
 # - Verify API calls and console
 ```
+
+**Test Documentation:**
+- Latest E2E test report: `docs/testing/E2E_TEST_REPORT.md`
+- Retrospectives: `docs/testing/retro-*.md`

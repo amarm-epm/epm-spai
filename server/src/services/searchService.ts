@@ -9,10 +9,13 @@ import {
 import { createError } from '../middleware/errorHandler';
 
 export class SearchService {
-  private db: Pool;
+  private db: Pool | null = null;
 
-  constructor() {
-    this.db = getDatabase();
+  private getDB(): Pool {
+    if (!this.db) {
+      this.db = getDatabase();
+    }
+    return this.db;
   }
 
   /**
@@ -41,12 +44,13 @@ export class SearchService {
       const values: any[] = [userId];
       let paramCounter = 2;
 
-      // Add search query condition
+      // Add search query condition - simple ILIKE for now
       conditions.push(`(
-        si.content_vector @@ plainto_tsquery('english', $${paramCounter}) OR
-        si.title_vector @@ plainto_tsquery('english', $${paramCounter})
+        p.title ILIKE $${paramCounter} OR
+        p.content ILIKE $${paramCounter} OR
+        p.description ILIKE $${paramCounter}
       )`);
-      values.push(query);
+      values.push(`%${query}%`);
       paramCounter++;
 
       // Add folder filter if specified
@@ -76,67 +80,66 @@ export class SearchService {
       const countQuery = `
         SELECT COUNT(DISTINCT p.id) as total
         FROM prompts p
-        INNER JOIN search_index si ON p.id = si.prompt_id
         LEFT JOIN folders f ON p.folder_id = f.id
         ${tagJoin}
         WHERE ${whereClause}
       `;
 
-      const countResult = await this.db.query(countQuery, values);
+      const countResult = await this.getDB().query(countQuery, values);
       const total = parseInt(countResult.rows[0].total);
 
-      // Build sort clause
+      // Build sort clause for outer query
       let sortClause = '';
       switch (sort) {
         case 'date':
-          sortClause = 'ORDER BY p.updated_at DESC';
+          sortClause = 'ORDER BY updated_at DESC';
           break;
         case 'usage':
-          sortClause = 'ORDER BY p.usage_count DESC, p.updated_at DESC';
+          sortClause = 'ORDER BY usage_count DESC, updated_at DESC';
           break;
         case 'relevance':
         default:
+          // Simple relevance: title matches first, then by update date
           sortClause = `
             ORDER BY
-              (ts_rank(si.title_vector, plainto_tsquery('english', $2)) * 2 +
-               ts_rank(si.content_vector, plainto_tsquery('english', $2))) *
-              (si.base_rank * si.usage_rank * si.freshness_rank) DESC,
-              p.updated_at DESC
+              relevance_score DESC,
+              updated_at DESC
           `;
           break;
       }
 
       // Main search query
+      // Use DISTINCT ON to handle tag joins properly
       const searchQuery = `
-        SELECT DISTINCT
+        SELECT DISTINCT ON (p.id)
           p.id,
           p.title,
           p.description,
           p.last_used_at,
+          p.usage_count,
+          p.created_at,
+          p.updated_at,
           f.id as folder_id,
           f.name as folder_name,
-          f.path as folder_path,
-          ts_rank(si.title_vector, plainto_tsquery('english', $2)) as title_rank,
-          ts_rank(si.content_vector, plainto_tsquery('english', $2)) as content_rank,
-          (ts_rank(si.title_vector, plainto_tsquery('english', $2)) * 2 +
-           ts_rank(si.content_vector, plainto_tsquery('english', $2))) *
-          (si.base_rank * si.usage_rank * si.freshness_rank) as relevance_score,
           ${includeContent ? 'p.content,' : ''}
-          ts_headline('english', p.content, plainto_tsquery('english', $2),
-            'MaxWords=25, MinWords=15, ShortWord=3, HighlightAll=false, MaxFragments=2'
-          ) as snippet
+          CASE WHEN p.title ILIKE $2 THEN 1.0 ELSE 0.5 END as relevance_score
         FROM prompts p
-        INNER JOIN search_index si ON p.id = si.prompt_id
         LEFT JOIN folders f ON p.folder_id = f.id
         ${tagJoin}
         WHERE ${whereClause}
+        ORDER BY p.id, p.updated_at DESC
+      `;
+
+      // Apply sorting and pagination in outer query
+      const paginatedQuery = `
+        SELECT * FROM (${searchQuery}) subquery
         ${sortClause}
         LIMIT $${paramCounter++}
         OFFSET $${paramCounter++}
       `;
 
       values.push(limit, offset);
-      const searchResult = await this.db.query(searchQuery, values);
+      const searchResult = await this.getDB().query(paginatedQuery, values);
 
       // Get tags for each result
       const promptIds = searchResult.rows.map(row => row.id);
@@ -151,7 +154,7 @@ export class SearchService {
           ORDER BY t.name
         `;
 
-        const tagsResult = await this.db.query(tagsQuery, [promptIds]);
+        const tagsResult = await this.getDB().query(tagsQuery, [promptIds]);
 
         tagsResult.rows.forEach(row => {
           if (!tagsMap.has(row.prompt_id)) {
@@ -166,17 +169,17 @@ export class SearchService {
         id: row.id,
         title: row.title,
         description: row.description,
-        snippet: row.snippet || '',
+        snippet: '',
         relevanceScore: parseFloat(row.relevance_score) || 0,
         folder: row.folder_id ? {
           id: row.folder_id,
           name: row.folder_name,
-          path: row.folder_path,
+          path: '',
         } : undefined,
         tags: tagsMap.get(row.id) || [],
         highlightedFields: {
-          title: this.extractHighlightedTerms(row.title, query),
-          content: this.extractHighlightedTerms(row.snippet, query),
+          title: [],
+          content: [],
         },
         lastUsedAt: row.last_used_at,
       }));
@@ -231,7 +234,7 @@ export class SearchService {
         LIMIT $3
       `;
 
-      const result = await this.db.query(suggestionQuery, [
+      const result = await this.getDB().query(suggestionQuery, [
         userId,
         `%${query}%`,
         limit,
@@ -255,18 +258,18 @@ export class SearchService {
     folders: Array<{ id: string; name: string; count: number }>;
   }> {
     try {
-      // Get tag facets
+      // Get tag facets - simplified without search_index
       const tagFacetsQuery = `
         SELECT t.name, COUNT(DISTINCT p.id) as count
         FROM prompts p
-        INNER JOIN search_index si ON p.id = si.prompt_id
         INNER JOIN prompt_tags pt ON p.id = pt.prompt_id
         INNER JOIN tags t ON pt.tag_id = t.id
         WHERE p.user_id = $1
           AND p.is_deleted = false
           AND (
-            si.content_vector @@ plainto_tsquery('english', $2) OR
-            si.title_vector @@ plainto_tsquery('english', $2)
+            p.title ILIKE $2 OR
+            p.content ILIKE $2 OR
+            p.description ILIKE $2
           )
           ${selectedTags && selectedTags.length > 0 ? 'AND t.name != ALL($3::text[])' : ''}
         GROUP BY t.id, t.name
@@ -275,25 +278,25 @@ export class SearchService {
         LIMIT 20
       `;
 
-      const tagValues: any[] = [userId, query];
+      const tagValues: any[] = [userId, `%${query}%`];
       if (selectedTags && selectedTags.length > 0) {
         tagValues.push(selectedTags);
       }
 
-      const tagFacetsResult = await this.db.query(tagFacetsQuery, tagValues);
+      const tagFacetsResult = await this.getDB().query(tagFacetsQuery, tagValues);
 
-      // Get folder facets
+      // Get folder facets - simplified without search_index
       const folderFacetsQuery = `
         SELECT f.id, f.name, COUNT(DISTINCT p.id) as count
         FROM prompts p
-        INNER JOIN search_index si ON p.id = si.prompt_id
         INNER JOIN folders f ON p.folder_id = f.id
         WHERE p.user_id = $1
           AND p.is_deleted = false
           AND f.is_deleted = false
           AND (
-            si.content_vector @@ plainto_tsquery('english', $2) OR
-            si.title_vector @@ plainto_tsquery('english', $2)
+            p.title ILIKE $2 OR
+            p.content ILIKE $2 OR
+            p.description ILIKE $2
           )
           ${selectedFolderId ? 'AND f.id != $3' : ''}
         GROUP BY f.id, f.name
@@ -302,12 +305,12 @@ export class SearchService {
         LIMIT 20
       `;
 
-      const folderValues = [userId, query];
+      const folderValues = [userId, `%${query}%`];
       if (selectedFolderId) {
         folderValues.push(selectedFolderId);
       }
 
-      const folderFacetsResult = await this.db.query(folderFacetsQuery, folderValues);
+      const folderFacetsResult = await this.getDB().query(folderFacetsQuery, folderValues);
 
       return {
         tags: tagFacetsResult.rows.map(row => ({
@@ -373,23 +376,18 @@ export class SearchService {
           p.description,
           f.name as folder_name,
           f.path as folder_path,
-          ts_rank(si.title_vector, plainto_tsquery('english', $2)) as relevance
+          CASE WHEN p.title ILIKE $2 THEN 1.0 ELSE 0.5 END as relevance
         FROM prompts p
-        INNER JOIN search_index si ON p.id = si.prompt_id
         LEFT JOIN folders f ON p.folder_id = f.id
         WHERE p.user_id = $1
           AND p.is_deleted = false
-          AND (
-            si.title_vector @@ plainto_tsquery('english', $2) OR
-            p.title ILIKE $3
-          )
+          AND p.title ILIKE $2
         ORDER BY relevance DESC, p.updated_at DESC
-        LIMIT $4
+        LIMIT $3
       `;
 
-      const result = await this.db.query(searchQuery, [
+      const result = await this.getDB().query(searchQuery, [
         userId,
-        query,
         `%${query}%`,
         limit,
       ]);
