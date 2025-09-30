@@ -4,9 +4,12 @@ import { PromptEditor } from '@/components/prompts/PromptEditor'
 import { FolderTree } from '@/components/folders/FolderTree'
 import { FolderDialog } from '@/components/folders/FolderDialog'
 import { TagBadge } from '@/components/tags/TagBadge'
+import { SearchBar } from '@/components/search/SearchBar'
+import { SearchResults } from '@/components/search/SearchResults'
 import { promptsAPI } from '@/api/prompts'
 import { foldersAPI, ApiFolder } from '@/api/folders'
 import { tagsAPI, ApiTag } from '@/api/tags'
+import { searchAPI, SearchResult as ApiSearchResult } from '@/api/search'
 import { apiPromptToPrompt, promptToCreatePromptData, promptToUpdatePromptData } from '@/utils/promptUtils'
 
 export function HomePage() {
@@ -20,6 +23,13 @@ export function HomePage() {
   const [isCreating, setIsCreating] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState<string>('')
+  const [searchResults, setSearchResults] = useState<ApiSearchResult[]>([])
+  const [searchTotal, setSearchTotal] = useState<number>(0)
+  const [isSearching, setIsSearching] = useState(false)
+  const [isSearchMode, setIsSearchMode] = useState(false)
   const [folderDialog, setFolderDialog] = useState<{
     isOpen: boolean
     mode: 'create' | 'rename'
@@ -76,6 +86,60 @@ export function HomePage() {
       console.warn('Failed to load tags:', err)
       setTags([])
     }
+  }
+
+  // Search handlers
+  const handleSearch = async (query: string) => {
+    if (!query.trim()) {
+      setIsSearchMode(false)
+      setSearchResults([])
+      return
+    }
+
+    try {
+      setIsSearching(true)
+      setSearchQuery(query)
+      setIsSearchMode(true)
+
+      const response = await searchAPI.search({
+        query,
+        limit: 50,
+        includeContent: true,
+      })
+
+      setSearchResults(response.results)
+      setSearchTotal(response.total)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Search failed')
+      console.error('Search failed:', err)
+    } finally {
+      setIsSearching(false)
+    }
+  }
+
+  const handleSearchResultSelect = (result: ApiSearchResult) => {
+    // Convert search result to prompt and select it
+    const prompt: Prompt = {
+      id: result.id,
+      title: result.title,
+      content: result.content,
+      description: result.description,
+      folder_id: result.folderId,
+      tags: result.tags,
+      created_at: result.createdAt,
+      updated_at: result.updatedAt,
+    }
+    setSelectedPrompt(prompt)
+    setIsSearchMode(false)
+    setIsEditing(false)
+    setIsCreating(false)
+  }
+
+  const handleClearSearch = () => {
+    setSearchQuery('')
+    setSearchResults([])
+    setSearchTotal(0)
+    setIsSearchMode(false)
   }
 
   const handleSelectPrompt = (prompt: Prompt) => {
@@ -327,32 +391,58 @@ export function HomePage() {
         </div>
       </div>
 
-      {/* Middle Panel - Prompt List */}
-      <div className="w-80 border-r bg-background">
-        <div className="flex items-center justify-between p-4 border-b">
-          <h2 className="text-lg font-semibold">Prompts</h2>
-          <div className="flex gap-2">
+      {/* Middle Panel - Search or Prompt List */}
+      <div className="w-80 border-r bg-background flex flex-col">
+        {/* Search Bar */}
+        <div className="p-4 border-b">
+          <SearchBar onSearch={handleSearch} autoFocus={false} />
+          {isSearchMode && (
             <button
-              onClick={loadPrompts}
-              className="px-3 py-1 text-sm text-muted-foreground hover:text-foreground border rounded"
-              title="Refresh"
+              onClick={handleClearSearch}
+              className="mt-2 text-xs text-blue-600 hover:text-blue-700"
             >
-              ↻
+              ← Back to all prompts
             </button>
-            <button
-              onClick={handleStartCreate}
-              className="px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700"
-            >
-              + New
-            </button>
-          </div>
+          )}
         </div>
-        <PromptList
-          prompts={filteredPrompts}
-          onSelectPrompt={handleSelectPrompt}
-          onDeletePrompt={handleDeletePrompt}
-          selectedPromptId={selectedPrompt?.id}
-        />
+
+        {/* Content: Search Results or Prompt List */}
+        {isSearchMode ? (
+          <SearchResults
+            results={searchResults}
+            query={searchQuery}
+            total={searchTotal}
+            onSelectResult={handleSearchResultSelect}
+            isLoading={isSearching}
+          />
+        ) : (
+          <>
+            <div className="flex items-center justify-between p-4 border-b">
+              <h2 className="text-lg font-semibold">Prompts</h2>
+              <div className="flex gap-2">
+                <button
+                  onClick={loadPrompts}
+                  className="px-3 py-1 text-sm text-muted-foreground hover:text-foreground border rounded"
+                  title="Refresh"
+                >
+                  ↻
+                </button>
+                <button
+                  onClick={handleStartCreate}
+                  className="px-3 py-1 bg-blue-600 text-white text-sm rounded hover:bg-blue-700"
+                >
+                  + New
+                </button>
+              </div>
+            </div>
+            <PromptList
+              prompts={filteredPrompts}
+              onSelectPrompt={handleSelectPrompt}
+              onDeletePrompt={handleDeletePrompt}
+              selectedPromptId={selectedPrompt?.id}
+            />
+          </>
+        )}
       </div>
 
       {/* Right Panel - Prompt Editor/Viewer */}
