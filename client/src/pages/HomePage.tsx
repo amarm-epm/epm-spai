@@ -6,11 +6,13 @@ import { FolderDialog } from '@/components/folders/FolderDialog'
 import { TagBadge } from '@/components/tags/TagBadge'
 import { SearchBar } from '@/components/search/SearchBar'
 import { SearchResults } from '@/components/search/SearchResults'
+import { DndProvider } from '@/components/dnd/DndProvider'
 import { promptsAPI } from '@/api/prompts'
 import { foldersAPI, ApiFolder } from '@/api/folders'
 import { tagsAPI, ApiTag } from '@/api/tags'
 import { searchAPI, SearchResult as ApiSearchResult } from '@/api/search'
 import { apiPromptToPrompt, promptToCreatePromptData, promptToUpdatePromptData } from '@/utils/promptUtils'
+import { useMovePrompt } from '@/hooks/usePromptMutations'
 
 export function HomePage() {
   const [prompts, setPrompts] = useState<Prompt[]>([])
@@ -23,6 +25,9 @@ export function HomePage() {
   const [isCreating, setIsCreating] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+
+  // Drag and drop mutation
+  const movePromptMutation = useMovePrompt()
 
   // Search state
   const [searchQuery, setSearchQuery] = useState<string>('')
@@ -281,6 +286,44 @@ export function HomePage() {
     setFolderDialog({ ...folderDialog, isOpen: false })
   }
 
+  // Drag and drop handler
+  const handlePromptMove = async (promptId: string, targetFolderId: string | null) => {
+    try {
+      await movePromptMutation.mutateAsync({ promptId, folderId: targetFolderId })
+
+      // Update local state
+      setPrompts(prev => prev.map(p =>
+        p.id === promptId ? { ...p, folder_id: targetFolderId } : p
+      ))
+
+      // Reload folders to update prompt counts
+      await loadFolders()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to move prompt')
+      console.error('Failed to move prompt:', err)
+    }
+  }
+
+  // Helper to get folder name by ID
+  const getFolderName = (folderId: string | undefined): string | undefined => {
+    if (!folderId) return undefined
+
+    // Recursive search through folder tree
+    const findFolder = (folders: ApiFolder[]): ApiFolder | undefined => {
+      for (const folder of folders) {
+        if (folder.id === folderId) return folder
+        if (folder.children) {
+          const found = findFolder(folder.children)
+          if (found) return found
+        }
+      }
+      return undefined
+    }
+
+    const folder = findFolder(folders)
+    return folder?.name
+  }
+
   // Filter prompts by selected folder and/or tag
   const filteredPrompts = prompts.filter(prompt => {
     // Filter by folder
@@ -306,25 +349,26 @@ export function HomePage() {
   }
 
   return (
-    <div className="h-full flex">
-      {/* Error banner */}
-      {error && (
-        <div className="absolute top-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-10">
-          <div className="flex">
-            <div>
-              <p className="text-sm">{error}</p>
-            </div>
-            <div>
-              <button
-                onClick={() => setError(null)}
-                className="ml-4 text-red-700 hover:text-red-900"
-              >
-                ✕
-              </button>
+    <DndProvider onPromptMove={handlePromptMove}>
+      <div className="h-full flex">
+        {/* Error banner */}
+        {error && (
+          <div className="absolute top-4 right-4 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded z-10">
+            <div className="flex">
+              <div>
+                <p className="text-sm">{error}</p>
+              </div>
+              <div>
+                <button
+                  onClick={() => setError(null)}
+                  className="ml-4 text-red-700 hover:text-red-900"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
       {/* Folder Dialog */}
       <FolderDialog
@@ -440,6 +484,7 @@ export function HomePage() {
               onSelectPrompt={handleSelectPrompt}
               onDeletePrompt={handleDeletePrompt}
               selectedPromptId={selectedPrompt?.id}
+              getFolderName={getFolderName}
             />
           </>
         )}
@@ -506,6 +551,7 @@ export function HomePage() {
           </div>
         )}
       </div>
-    </div>
+      </div>
+    </DndProvider>
   )
 }

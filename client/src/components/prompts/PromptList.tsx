@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { TagBadge } from '@/components/tags/TagBadge'
+import { DraggablePromptItem } from './DraggablePromptItem'
 
 export interface Prompt {
   id: string
@@ -17,9 +17,10 @@ interface PromptListProps {
   onSelectPrompt: (prompt: Prompt) => void
   onDeletePrompt: (id: string) => void
   selectedPromptId?: string
+  getFolderName?: (folderId: string | undefined) => string | undefined
 }
 
-export function PromptList({ prompts, onSelectPrompt, onDeletePrompt, selectedPromptId }: PromptListProps) {
+export function PromptList({ prompts, onSelectPrompt, onDeletePrompt, selectedPromptId, getFolderName }: PromptListProps) {
   const [searchTerm, setSearchTerm] = useState('')
 
   const filteredPrompts = prompts.filter(prompt =>
@@ -49,43 +50,14 @@ export function PromptList({ prompts, onSelectPrompt, onDeletePrompt, selectedPr
         ) : (
           <div className="divide-y">
             {filteredPrompts.map((prompt) => (
-              <div
+              <DraggablePromptItem
                 key={prompt.id}
-                className={`p-4 cursor-pointer hover:bg-muted/50 ${
-                  selectedPromptId === prompt.id ? 'bg-muted border-l-4 border-l-blue-500' : ''
-                }`}
-                onClick={() => onSelectPrompt(prompt)}
-              >
-                <div className="flex justify-between items-start">
-                  <div className="flex-1 min-w-0">
-                    <h3 className="text-sm font-medium truncate">{prompt.title}</h3>
-                    {prompt.description && (
-                      <p className="text-xs text-muted-foreground mt-1 truncate">
-                        {prompt.description}
-                      </p>
-                    )}
-                    {prompt.tags && prompt.tags.length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-2">
-                        {prompt.tags.map(tag => (
-                          <TagBadge key={tag} name={tag} />
-                        ))}
-                      </div>
-                    )}
-                    <p className="text-xs text-muted-foreground mt-2">
-                      Updated {new Date(prompt.updated_at).toLocaleDateString()}
-                    </p>
-                  </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onDeletePrompt(prompt.id)
-                    }}
-                    className="text-muted-foreground hover:text-red-600 text-xs ml-2 px-2 py-1 rounded hover:bg-red-50"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
+                prompt={prompt}
+                isSelected={selectedPromptId === prompt.id}
+                onSelect={() => onSelectPrompt(prompt)}
+                onDelete={() => onDeletePrompt(prompt.id)}
+                folderName={getFolderName?.(prompt.folder_id)}
+              />
             ))}
           </div>
         )}

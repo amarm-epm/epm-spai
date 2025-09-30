@@ -106,6 +106,24 @@ class PromptsAPI {
       throw new Error(data.error?.message || 'Failed to delete prompt')
     }
   }
+
+  async movePrompt(id: string, folderId: string | null): Promise<ApiPrompt> {
+    const response = await fetch(`${API_BASE}/prompts/${id}/move`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ folderId }),
+    })
+
+    const data = await response.json()
+
+    if (!data.success) {
+      throw new Error(data.error?.message || 'Failed to move prompt')
+    }
+
+    return data.data
+  }
 }
 
 export const promptsAPI = new PromptsAPI()
