@@ -9,6 +9,7 @@ export interface FolderTreeProps {
   onCreateFolder?: (parentId: string | null) => void
   onRenameFolder?: (folderId: string) => void
   onDeleteFolder?: (folderId: string) => void
+  totalPromptCount?: number
 }
 
 // FolderNode component is now DroppableFolderNode in separate file
@@ -20,6 +21,7 @@ export function FolderTree({
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  totalPromptCount,
 }: FolderTreeProps) {
   // Make "All Prompts" a droppable zone for root level
   const { setNodeRef: setRootRef, isOver: isOverRoot } = useDroppable({
@@ -44,6 +46,9 @@ export function FolderTree({
         <span className="w-4" />
         <span className="text-sm mr-1">📚</span>
         <span className="flex-1 text-sm font-medium">All Prompts</span>
+        {totalPromptCount !== undefined && totalPromptCount > 0 && (
+          <span className="text-xs text-muted-foreground">({totalPromptCount})</span>
+        )}
       </div>
 
       {/* Folder tree */}

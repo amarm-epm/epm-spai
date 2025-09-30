@@ -403,6 +403,7 @@ export function HomePage() {
             onCreateFolder={handleCreateFolder}
             onRenameFolder={handleRenameFolder}
             onDeleteFolder={handleDeleteFolder}
+            totalPromptCount={prompts.length}
           />
         </div>
 
@@ -462,7 +463,12 @@ export function HomePage() {
         ) : (
           <>
             <div className="flex items-center justify-between p-4 border-b">
-              <h2 className="text-lg font-semibold">Prompts</h2>
+              <div className="flex items-center gap-2">
+                <h2 className="text-lg font-semibold">Prompts</h2>
+                <span className="text-xs text-muted-foreground bg-muted px-2 py-1 rounded">
+                  {filteredPrompts.length}
+                </span>
+              </div>
               <div className="flex gap-2">
                 <button
                   onClick={loadPrompts}
