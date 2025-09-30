@@ -27,7 +27,12 @@ export interface UpdateTagData {
 
 class TagsAPI {
   async getTags(): Promise<ApiTag[]> {
-    const response = await fetch(`${API_BASE}/tags`)
+    const response = await fetch(`${API_BASE}/tags`, {
+      headers: {
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache',
+      },
+    })
     const data = await response.json()
 
     if (!data.success) {

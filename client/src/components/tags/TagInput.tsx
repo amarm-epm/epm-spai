@@ -58,12 +58,23 @@ export function TagInput({ selectedTags, onChange, placeholder = 'Add tags...' }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault()
-      if (suggestions.length > 0) {
+      // Handle comma-separated tags
+      const tagsToAdd = inputValue.split(',').map(t => t.trim()).filter(t => t)
+      if (tagsToAdd.length > 0) {
+        const newTags = [...selectedTags]
+        tagsToAdd.forEach(tag => {
+          if (!newTags.includes(tag)) {
+            newTags.push(tag)
+          }
+        })
+        onChange(newTags)
+        setInputValue('')
+        setShowSuggestions(false)
+        inputRef.current?.focus()
+      } else if (suggestions.length > 0) {
         handleAddTag(suggestions[0].name)
-      } else if (inputValue.trim()) {
-        handleAddTag(inputValue)
       }
     } else if (e.key === 'Backspace' && !inputValue && selectedTags.length > 0) {
       handleRemoveTag(selectedTags[selectedTags.length - 1])
@@ -96,7 +107,23 @@ export function TagInput({ selectedTags, onChange, placeholder = 'Add tags...' }
           onChange={(e) => setInputValue(e.target.value)}
           onKeyDown={handleKeyDown}
           onFocus={() => inputValue && setShowSuggestions(true)}
-          onBlur={() => setTimeout(() => setShowSuggestions(false), 200)}
+          onBlur={() => {
+            // Add remaining tags on blur
+            if (inputValue.trim()) {
+              const tagsToAdd = inputValue.split(',').map(t => t.trim()).filter(t => t)
+              if (tagsToAdd.length > 0) {
+                const newTags = [...selectedTags]
+                tagsToAdd.forEach(tag => {
+                  if (!newTags.includes(tag)) {
+                    newTags.push(tag)
+                  }
+                })
+                onChange(newTags)
+                setInputValue('')
+              }
+            }
+            setTimeout(() => setShowSuggestions(false), 200)
+          }}
           placeholder={selectedTags.length === 0 ? placeholder : ''}
           className="flex-1 min-w-[120px] outline-none text-sm"
         />
