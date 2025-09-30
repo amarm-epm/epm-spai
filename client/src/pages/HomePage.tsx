@@ -119,6 +119,9 @@ export function HomePage() {
         setSelectedPrompt(updatedPrompt)
       }
 
+      // Reload tags to pick up any new tags added
+      await loadTags()
+
       setIsEditing(false)
       setIsCreating(false)
     } catch (err) {
