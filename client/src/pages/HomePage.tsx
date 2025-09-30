@@ -3,15 +3,19 @@ import { PromptList, Prompt } from '@/components/prompts/PromptList'
 import { PromptEditor } from '@/components/prompts/PromptEditor'
 import { FolderTree } from '@/components/folders/FolderTree'
 import { FolderDialog } from '@/components/folders/FolderDialog'
+import { TagBadge } from '@/components/tags/TagBadge'
 import { promptsAPI } from '@/api/prompts'
 import { foldersAPI, ApiFolder } from '@/api/folders'
+import { tagsAPI, ApiTag } from '@/api/tags'
 import { apiPromptToPrompt, promptToCreatePromptData, promptToUpdatePromptData } from '@/utils/promptUtils'
 
 export function HomePage() {
   const [prompts, setPrompts] = useState<Prompt[]>([])
   const [folders, setFolders] = useState<ApiFolder[]>([])
+  const [tags, setTags] = useState<ApiTag[]>([])
   const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null)
   const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
+  const [selectedTagName, setSelectedTagName] = useState<string | null>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
@@ -30,10 +34,11 @@ export function HomePage() {
     initialName: '',
   })
 
-  // Load prompts and folders from API on component mount
+  // Load prompts, folders, and tags from API on component mount
   useEffect(() => {
     loadPrompts()
     loadFolders()
+    loadTags()
   }, [])
 
   const loadPrompts = async () => {
@@ -59,6 +64,17 @@ export function HomePage() {
       // Gracefully handle folder loading errors - folders are optional
       console.warn('Failed to load folders:', err)
       setFolders([]) // Show empty folder tree instead of error
+    }
+  }
+
+  const loadTags = async () => {
+    try {
+      const allTags = await tagsAPI.getTags()
+      setTags(allTags)
+    } catch (err) {
+      // Gracefully handle tag loading errors - tags are optional
+      console.warn('Failed to load tags:', err)
+      setTags([])
     }
   }
 
@@ -102,6 +118,9 @@ export function HomePage() {
         setPrompts(prev => prev.map(p => p.id === selectedPrompt.id ? updatedPrompt : p))
         setSelectedPrompt(updatedPrompt)
       }
+
+      // Reload tags to pick up any new tags added
+      await loadTags()
 
       setIsEditing(false)
       setIsCreating(false)
@@ -198,10 +217,18 @@ export function HomePage() {
     setFolderDialog({ ...folderDialog, isOpen: false })
   }
 
-  // Filter prompts by selected folder
-  const filteredPrompts = selectedFolderId
-    ? prompts.filter(p => p.folder_id === selectedFolderId)
-    : prompts
+  // Filter prompts by selected folder and/or tag
+  const filteredPrompts = prompts.filter(prompt => {
+    // Filter by folder
+    if (selectedFolderId && prompt.folder_id !== selectedFolderId) {
+      return false
+    }
+    // Filter by tag
+    if (selectedTagName && !prompt.tags?.includes(selectedTagName)) {
+      return false
+    }
+    return true
+  })
 
   if (isLoading) {
     return (
@@ -244,8 +271,9 @@ export function HomePage() {
         onSubmit={handleFolderDialogSubmit}
       />
 
-      {/* Left Sidebar - Folder Tree */}
+      {/* Left Sidebar - Folder Tree & Tags */}
       <div className="w-64 border-r bg-background flex flex-col">
+        {/* Folders Section */}
         <div className="flex items-center justify-between p-4 border-b">
           <h2 className="text-lg font-semibold">Folders</h2>
           <button
@@ -256,15 +284,46 @@ export function HomePage() {
             + New
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto">
+        <div className="max-h-[40%] overflow-y-auto border-b">
           <FolderTree
             folders={folders}
             selectedFolderId={selectedFolderId}
-            onSelectFolder={handleSelectFolder}
+            onSelectFolder={(folderId) => {
+              handleSelectFolder(folderId)
+              setSelectedTagName(null) // Clear tag filter when selecting folder
+            }}
             onCreateFolder={handleCreateFolder}
             onRenameFolder={handleRenameFolder}
             onDeleteFolder={handleDeleteFolder}
           />
+        </div>
+
+        {/* Tags Section */}
+        <div className="flex-1 flex flex-col">
+          <div className="flex items-center justify-between p-4 border-b">
+            <h2 className="text-lg font-semibold">Tags</h2>
+          </div>
+          <div className="flex-1 overflow-y-auto p-4">
+            {tags.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No tags yet</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {tags.map(tag => (
+                  <TagBadge
+                    key={tag.id}
+                    name={tag.name}
+                    color={tag.color}
+                    onClick={() => {
+                      setSelectedTagName(tag.name === selectedTagName ? null : tag.name)
+                      if (tag.name !== selectedTagName) {
+                        setSelectedFolderId(null) // Clear folder filter when selecting tag
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { TagBadge } from '@/components/tags/TagBadge'
 
 export interface Prompt {
   id: string
@@ -6,6 +7,7 @@ export interface Prompt {
   content: string
   description?: string
   folder_id?: string
+  tags?: string[]
   created_at: string
   updated_at: string
 }
@@ -61,6 +63,13 @@ export function PromptList({ prompts, onSelectPrompt, onDeletePrompt, selectedPr
                       <p className="text-xs text-muted-foreground mt-1 truncate">
                         {prompt.description}
                       </p>
+                    )}
+                    {prompt.tags && prompt.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-2">
+                        {prompt.tags.map(tag => (
+                          <TagBadge key={tag} name={tag} />
+                        ))}
+                      </div>
                     )}
                     <p className="text-xs text-muted-foreground mt-2">
                       Updated {new Date(prompt.updated_at).toLocaleDateString()}

@@ -8,6 +8,7 @@ export function apiPromptToPrompt(apiPrompt: ApiPrompt): Prompt {
     content: apiPrompt.content,
     description: apiPrompt.description || '',
     folder_id: apiPrompt.folderId || undefined,
+    tags: apiPrompt.tags?.map((t: any) => t.name || t) || [],
     created_at: apiPrompt.createdAt,
     updated_at: apiPrompt.updatedAt,
   }
@@ -18,6 +19,7 @@ export function promptToCreatePromptData(prompt: Omit<Prompt, 'id' | 'created_at
     title: prompt.title,
     content: prompt.content,
     description: prompt.description || undefined,
+    tags: prompt.tags || undefined,
   }
 }
 
@@ -26,5 +28,6 @@ export function promptToUpdatePromptData(prompt: Omit<Prompt, 'id' | 'created_at
     title: prompt.title,
     content: prompt.content,
     description: prompt.description || undefined,
+    tags: prompt.tags || undefined,
   }
 }

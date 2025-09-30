@@ -10,10 +10,13 @@ import {
 import { createError } from '../middleware/errorHandler';
 
 export class TagService {
-  private db: Pool;
+  private db: Pool | null = null;
 
-  constructor() {
-    this.db = getDatabase();
+  private getDB(): Pool {
+    if (!this.db) {
+      this.db = getDatabase();
+    }
+    return this.db;
   }
 
   /**
@@ -60,7 +63,7 @@ export class TagService {
         FROM tags t
         WHERE ${whereClause}
       `;
-      const countResult = await this.db.query(countQuery, values);
+      const countResult = await this.getDB().query(countQuery, values);
       const total = parseInt(countResult.rows[0].total);
 
       // Get tags with pagination
@@ -84,7 +87,7 @@ export class TagService {
       `;
 
       values.push(limit, offset);
-      const result = await this.db.query(dataQuery, values);
+      const result = await this.getDB().query(dataQuery, values);
 
       const tags: Tag[] = result.rows.map(row => ({
         id: row.id,
@@ -136,7 +139,7 @@ export class TagService {
     `;
 
     try {
-      const result = await this.db.query(query, [id, userId]);
+      const result = await this.getDB().query(query, [id, userId]);
 
       if (result.rows.length === 0) {
         return null;
@@ -183,7 +186,7 @@ export class TagService {
     `;
 
     try {
-      const result = await this.db.query(query, [name, userId]);
+      const result = await this.getDB().query(query, [name, userId]);
 
       if (result.rows.length === 0) {
         return null;
@@ -226,7 +229,7 @@ export class TagService {
         RETURNING id, user_id, name, color, description, usage_count, metadata, is_deleted, created_at, updated_at
       `;
 
-      const result = await this.db.query(insertQuery, [
+      const result = await this.getDB().query(insertQuery, [
         userId,
         input.name,
         input.color || '#6B7280',
@@ -317,7 +320,7 @@ export class TagService {
         RETURNING id, user_id, name, color, description, usage_count, metadata, is_deleted, created_at, updated_at
       `;
 
-      const result = await this.db.query(updateQuery, values);
+      const result = await this.getDB().query(updateQuery, values);
 
       if (result.rows.length === 0) {
         throw createError('Tag not found', 404);
@@ -356,7 +359,7 @@ export class TagService {
    */
   async deleteTag(id: string, userId: string): Promise<void> {
     try {
-      const result = await this.db.query(
+      const result = await this.getDB().query(
         'UPDATE tags SET is_deleted = true, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2 AND is_deleted = false',
         [id, userId]
       );
@@ -416,7 +419,7 @@ export class TagService {
           AND p.is_deleted = false
       `;
 
-      const result = await this.db.query(usageQuery, [id, userId]);
+      const result = await this.getDB().query(usageQuery, [id, userId]);
       const row = result.rows[0];
 
       return {
@@ -480,7 +483,7 @@ export class TagService {
         LIMIT $3
       `;
 
-      const result = await this.db.query(searchQuery, [userId, `%${query}%`, limit]);
+      const result = await this.getDB().query(searchQuery, [userId, `%${query}%`, limit]);
 
       return result.rows.map(row => ({
         id: row.id,
@@ -558,7 +561,7 @@ export class TagService {
         WHERE t.user_id = $1 AND t.is_deleted = false
       `;
 
-      const statsResult = await this.db.query(statsQuery, [userId]);
+      const statsResult = await this.getDB().query(statsQuery, [userId]);
       const stats = statsResult.rows[0];
 
       // Get most used tag
@@ -580,7 +583,7 @@ export class TagService {
         LIMIT 1
       `;
 
-      const mostUsedResult = await this.db.query(mostUsedQuery, [userId]);
+      const mostUsedResult = await this.getDB().query(mostUsedQuery, [userId]);
       const mostUsedTag = mostUsedResult.rows.length > 0 ? {
         id: mostUsedResult.rows[0].id,
         userId: mostUsedResult.rows[0].user_id,

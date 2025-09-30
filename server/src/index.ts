@@ -77,7 +77,7 @@ app.get('/health', (_req, res) => {
 // app.use('/api/users', userRoutes);
 app.use('/api/folders', folderRoutes);
 app.use('/api/prompts', promptRoutes);
-// app.use('/api/tags', tagRoutes);
+app.use('/api/tags', tagRoutes);
 // app.use('/api/search', searchRoutes);
 
 // WebSocket handling

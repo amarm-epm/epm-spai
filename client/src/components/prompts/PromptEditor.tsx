@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Prompt } from './PromptList'
+import { TagInput } from '@/components/tags/TagInput'
 
 interface PromptEditorProps {
   prompt?: Prompt
@@ -12,11 +13,13 @@ export function PromptEditor({ prompt, onSave, onCancel, isNew = false }: Prompt
   const [title, setTitle] = useState(prompt?.title || '')
   const [content, setContent] = useState(prompt?.content || '')
   const [description, setDescription] = useState(prompt?.description || '')
+  const [tags, setTags] = useState<string[]>(prompt?.tags || [])
 
   useEffect(() => {
     setTitle(prompt?.title || '')
     setContent(prompt?.content || '')
     setDescription(prompt?.description || '')
+    setTags(prompt?.tags || [])
   }, [prompt])
 
   const handleSave = () => {
@@ -29,6 +32,7 @@ export function PromptEditor({ prompt, onSave, onCancel, isNew = false }: Prompt
       title: title.trim(),
       content: content.trim(),
       description: description.trim() || undefined,
+      tags: tags.length > 0 ? tags : undefined,
     })
   }
 
@@ -90,6 +94,12 @@ export function PromptEditor({ prompt, onSave, onCancel, isNew = false }: Prompt
             placeholder="Brief description of the prompt..."
             className="w-full px-3 py-2 border rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
+        </div>
+
+        {/* Tags */}
+        <div>
+          <label className="block text-sm font-medium mb-2">Tags</label>
+          <TagInput selectedTags={tags} onChange={setTags} />
         </div>
 
         {/* Content */}
