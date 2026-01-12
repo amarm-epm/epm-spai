@@ -126,9 +126,13 @@ async function startServer() {
     await connectDatabase();
     logger.info('Database connected successfully');
 
-    // Connect to Redis
-    await connectRedis();
-    logger.info('Redis connected successfully');
+    // Connect to Redis (optional, defaults to in-memory store)
+    const redis = await connectRedis();
+    if (redis) {
+      logger.info('Redis connected successfully');
+    } else {
+      logger.info('Using in-memory store (Redis not configured)');
+    }
 
     // Start server
     server.listen(PORT, () => {

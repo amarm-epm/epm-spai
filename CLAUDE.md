@@ -2,6 +2,21 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## ⚠️ CRITICAL RULE: Language Requirements
+
+**ALL code and documentation MUST be written in English, regardless of the language used in communication.**
+
+This applies to:
+- All source code files
+- All comments in code
+- All documentation files
+- All variable names, function names, class names
+- All commit messages
+- All API documentation
+- All error messages and logs
+
+See `CODE_STYLE.md` for complete style guidelines.
+
 ## Project Overview
 
 This repository is for an AI Prompt Management Library - a web-based tool for organizing, discovering, and managing AI prompt templates.

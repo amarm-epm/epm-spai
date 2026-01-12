@@ -1,14 +1,16 @@
 # AI Prompt Management Library
 
-A modern web-based tool for organizing, discovering, and managing AI prompt templates. Built with React, TypeScript, Node.js, and PostgreSQL.
+A modern web-based tool for organizing, discovering, and managing AI prompt templates. Built with React, TypeScript, Node.js, and supports both SQLite (default, no Docker) and PostgreSQL.
 
 ## 🚀 Quick Start
 
 ### Prerequisites
-- Docker and Docker Compose
-- Node.js 18+ and npm (for local development)
+- Node.js 18+ and npm
+- Docker and Docker Compose (optional, for PostgreSQL mode)
 
 ### Development Setup
+
+**Default Mode (SQLite, No Docker Required):**
 
 1. **Clone and navigate to the project:**
    ```bash
@@ -16,22 +18,37 @@ A modern web-based tool for organizing, discovering, and managing AI prompt temp
    cd ai-prompt-management-library
    ```
 
-2. **Set up environment variables:**
+2. **Install dependencies:**
    ```bash
-   cp .env.example .env
-   # Edit .env with your preferred settings
+   npm install
    ```
 
-3. **Start the development environment:**
+3. **Start the development server:**
    ```bash
    npm run dev
+   ```
+   This will start:
+   - Backend API on port 3001 (with SQLite database)
+   - Frontend development server on port 5173
+   - In-memory cache (no Redis needed)
+
+**PostgreSQL Mode (with Docker):**
+
+1. **Set up environment variables:**
+   ```bash
+   cp .env.postgres.example .env
+   # Edit .env with your settings
+   ```
+
+2. **Start with Docker:**
+   ```bash
+   npm run dev:postgres
    ```
    This will start:
    - PostgreSQL database on port 5432
    - Redis cache on port 6379
    - Backend API on port 3001
-   - Frontend development server on port 3000
-   - pgAdmin on port 5050 (optional, use `docker-compose --profile tools up`)
+   - Frontend development server on port 5173
 
 4. **Access the application:**
    - Frontend: http://localhost:3000
@@ -42,10 +59,14 @@ A modern web-based tool for organizing, discovering, and managing AI prompt temp
 ### Development Commands
 
 ```bash
-# Start all services
+# Start with SQLite (default, no Docker)
 npm run dev
 
-# Start in detached mode
+# Start with PostgreSQL (Docker)
+npm run dev:postgres
+
+# Start Docker services in detached mode
+npm run dev:docker
 npm run dev:detached
 
 # Stop all services
@@ -112,8 +133,10 @@ npm run typecheck
 - **Node.js** - Runtime
 - **Express** - Web framework
 - **TypeScript** - Type safety
-- **PostgreSQL** - Primary database
-- **Redis** - Session storage and caching
+- **SQLite** - Default database (standalone, no Docker)
+- **PostgreSQL** - Optional database (with Docker)
+- **In-Memory Store** - Default cache (no Redis required)
+- **Redis** - Optional cache (with Docker)
 - **Socket.io** - Real-time features
 - **Winston** - Logging
 - **JWT** - Authentication
