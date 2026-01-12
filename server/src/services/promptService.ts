@@ -1,5 +1,6 @@
 import { DatabaseAdapter } from '../database/adapter';
-import { getDatabase } from '../database/connection';
+import { getDatabase, getDbType } from '../database/connection';
+import { SQLBuilder } from '../database/sql-builder';
 import { logger } from '../config/logger';
 import {
   Prompt,
@@ -14,12 +15,20 @@ import { createError } from '../middleware/errorHandler';
 
 export class PromptService {
   private db: DatabaseAdapter | null = null;
+  private sqlBuilder: SQLBuilder | null = null;
 
   private getDB(): DatabaseAdapter {
     if (!this.db) {
       this.db = getDatabase();
     }
     return this.db;
+  }
+
+  private getSQLBuilder(): SQLBuilder {
+    if (!this.sqlBuilder) {
+      this.sqlBuilder = new SQLBuilder(getDbType());
+    }
+    return this.sqlBuilder;
   }
 
   /**
@@ -75,25 +84,29 @@ export class PromptService {
     }
 
     if (search) {
+      const sqlBuilder = this.getSQLBuilder();
+      const searchParam = `$${paramCounter}`;
       conditions.push(`(
-        p.title ILIKE $${paramCounter} OR
-        p.content ILIKE $${paramCounter} OR
-        p.description ILIKE $${paramCounter}
+        ${sqlBuilder.ilike('p.title', searchParam)} OR
+        ${sqlBuilder.ilike('p.content', searchParam)} OR
+        ${sqlBuilder.ilike('p.description', searchParam)}
       )`);
       values.push(`%${search}%`);
       paramCounter++;
     }
 
-    // Handle tag filtering
-    let tagJoin = '';
-    if (tags && tags.length > 0) {
-      tagJoin = `
-        INNER JOIN prompt_tags pt ON p.id = pt.prompt_id
-        INNER JOIN tags t ON pt.tag_id = t.id
-      `;
-      conditions.push(`t.name = ANY($${paramCounter++}::text[])`);
-      values.push(tags);
-    }
+      // Handle tag filtering
+      let tagJoin = '';
+      if (tags && tags.length > 0) {
+        tagJoin = `
+          INNER JOIN prompt_tags pt ON p.id = pt.prompt_id
+          INNER JOIN tags t ON pt.tag_id = t.id
+        `;
+        const sqlBuilder = this.getSQLBuilder();
+        const anyResult = sqlBuilder.any('t.name', `$${paramCounter++}`, tags);
+        conditions.push(anyResult.sql);
+        values.push(...anyResult.params);
+      }
 
     // Validate sort field
     const validSortFields = ['title', 'created_at', 'updated_at', 'usage_count', 'last_used_at'];
@@ -153,6 +166,8 @@ export class PromptService {
       const tagsMap = new Map<string, any[]>();
 
       if (promptIds.length > 0) {
+        const sqlBuilder = this.getSQLBuilder();
+        const anyResult = sqlBuilder.any('pt.prompt_id', '$1', promptIds);
         const tagsQuery = `
           SELECT
             pt.prompt_id,
@@ -162,11 +177,11 @@ export class PromptService {
             t.description
           FROM prompt_tags pt
           INNER JOIN tags t ON pt.tag_id = t.id
-          WHERE pt.prompt_id = ANY($1::uuid[])
+          WHERE ${anyResult.sql}
           ORDER BY t.name
         `;
 
-        const tagsResult = await this.getDB().query(tagsQuery, [promptIds]);
+        const tagsResult = await this.getDB().query(tagsQuery, anyResult.params);
 
         tagsResult.rows.forEach(row => {
           if (!tagsMap.has(row.prompt_id)) {
@@ -787,9 +802,13 @@ export class PromptService {
       await db.query('BEGIN');
 
       // Verify all prompts belong to the user
+      const sqlBuilder = this.getSQLBuilder();
+      const anyResult = sqlBuilder.any('id', '$1', input.promptIds);
+      const nextParam = sqlBuilder.param(anyResult.params.length + 1);
+      const promptCheckQuery = `SELECT COUNT(*) as count FROM prompts WHERE ${anyResult.sql} AND user_id = ${nextParam} AND is_deleted = false`;
       const promptCheck = await db.query(
-        'SELECT COUNT(*) as count FROM prompts WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false',
-        [input.promptIds, userId]
+        promptCheckQuery,
+        [...anyResult.params, userId]
       );
 
       const foundCount = parseInt(promptCheck.rows[0].count);
@@ -799,7 +818,7 @@ export class PromptService {
 
       let updated = 0;
       let query = '';
-      let values: any[] = [input.promptIds, userId];
+      let values: any[] = [];
 
       switch (input.operation) {
         case 'move':
@@ -817,36 +836,48 @@ export class PromptService {
             throw createError('Folder not found', 404);
           }
 
+          const anyResult = sqlBuilder.any('id', '$1', input.promptIds);
+          const userIdParam = sqlBuilder.param(anyResult.params.length + 1);
+          const folderIdParam = sqlBuilder.param(anyResult.params.length + 2);
           query = `
             UPDATE prompts
-            SET folder_id = $3, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false
+            SET folder_id = ${folderIdParam}, updated_at = ${sqlBuilder.currentTimestamp()}
+            WHERE ${anyResult.sql} AND user_id = ${userIdParam} AND is_deleted = false
           `;
-          values.push(input.data.folderId);
+          values = [...anyResult.params, userId, input.data.folderId];
           break;
 
         case 'favorite':
+          const favoriteAnyResult = sqlBuilder.any('id', '$1', input.promptIds);
+          const favoriteUserIdParam = sqlBuilder.param(favoriteAnyResult.params.length + 1);
           query = `
             UPDATE prompts
-            SET is_favorite = true, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false
+            SET is_favorite = ${sqlBuilder.boolean(true)}, updated_at = ${sqlBuilder.currentTimestamp()}
+            WHERE ${favoriteAnyResult.sql} AND user_id = ${favoriteUserIdParam} AND is_deleted = false
           `;
+          values = [...favoriteAnyResult.params, userId];
           break;
 
         case 'unfavorite':
+          const unfavoriteAnyResult = sqlBuilder.any('id', '$1', input.promptIds);
+          const unfavoriteUserIdParam = sqlBuilder.param(unfavoriteAnyResult.params.length + 1);
           query = `
             UPDATE prompts
-            SET is_favorite = false, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false
+            SET is_favorite = ${sqlBuilder.boolean(false)}, updated_at = ${sqlBuilder.currentTimestamp()}
+            WHERE ${unfavoriteAnyResult.sql} AND user_id = ${unfavoriteUserIdParam} AND is_deleted = false
           `;
+          values = [...unfavoriteAnyResult.params, userId];
           break;
 
         case 'delete':
+          const deleteAnyResult = sqlBuilder.any('id', '$1', input.promptIds);
+          const deleteUserIdParam = sqlBuilder.param(deleteAnyResult.params.length + 1);
           query = `
             UPDATE prompts
-            SET is_deleted = true, updated_at = CURRENT_TIMESTAMP
-            WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false
+            SET is_deleted = ${sqlBuilder.boolean(true)}, updated_at = ${sqlBuilder.currentTimestamp()}
+            WHERE ${deleteAnyResult.sql} AND user_id = ${deleteUserIdParam} AND is_deleted = false
           `;
+          values = [...deleteAnyResult.params, userId];
           break;
 
         default:
@@ -881,13 +912,17 @@ export class PromptService {
    * Bulk delete prompts
    */
   async bulkDelete(userId: string, input: BulkDeleteInput): Promise<{ deleted: number }> {
-    try {
-      const result = await this.getDB().query(
-        `UPDATE prompts
-         SET is_deleted = true, updated_at = CURRENT_TIMESTAMP
-         WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false`,
-        [input.promptIds, userId]
-      );
+      try {
+        const sqlBuilder = this.getSQLBuilder();
+        const anyResult = sqlBuilder.any('id', '$1', input.promptIds);
+        const userIdParam = sqlBuilder.param(anyResult.params.length + 1);
+        const query = `UPDATE prompts
+           SET is_deleted = ${sqlBuilder.boolean(true)}, updated_at = ${sqlBuilder.currentTimestamp()}
+           WHERE ${anyResult.sql} AND user_id = ${userIdParam} AND is_deleted = false`;
+        const result = await this.getDB().query(
+          query,
+          [...anyResult.params, userId]
+        );
 
       return { deleted: result.rowCount || 0 };
 

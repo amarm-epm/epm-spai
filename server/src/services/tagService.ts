@@ -1,5 +1,6 @@
 import { DatabaseAdapter } from '../database/adapter';
-import { getDatabase } from '../database/connection';
+import { getDatabase, getDbType } from '../database/connection';
+import { SQLBuilder } from '../database/sql-builder';
 import { logger } from '../config/logger';
 import {
   Tag,
@@ -11,12 +12,20 @@ import { createError } from '../middleware/errorHandler';
 
 export class TagService {
   private db: DatabaseAdapter | null = null;
+  private sqlBuilder: SQLBuilder | null = null;
 
   private getDB(): DatabaseAdapter {
     if (!this.db) {
       this.db = getDatabase();
     }
     return this.db;
+  }
+
+  private getSQLBuilder(): SQLBuilder {
+    if (!this.sqlBuilder) {
+      this.sqlBuilder = new SQLBuilder(getDbType());
+    }
+    return this.sqlBuilder;
   }
 
   /**
@@ -478,7 +487,7 @@ export class TagService {
         FROM tags t
         WHERE t.user_id = $1
           AND t.is_deleted = false
-          AND t.name ILIKE $2
+          AND ${this.getSQLBuilder().ilike('t.name', '$2')}
         ORDER BY t.usage_count DESC, t.name ASC
         LIMIT $3
       `;

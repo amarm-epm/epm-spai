@@ -119,13 +119,6 @@ export class SQLiteAdapter implements DatabaseAdapter {
   }
 
   /**
-   * Get the underlying database instance (for migrations)
-   */
-  getDb(): Database.Database | null {
-    return this.db;
-  }
-
-  /**
    * Convert PostgreSQL parameter placeholders ($1, $2, etc.) to SQLite placeholders (?)
    * This is a simple conversion - for complex cases, consider using a proper SQL parser
    */

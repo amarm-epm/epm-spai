@@ -139,4 +139,30 @@ export class SQLBuilder {
   getDbType(): 'postgresql' | 'sqlite' {
     return this.dbType;
   }
+
+  /**
+   * Get parameter placeholder for the current position
+   * PostgreSQL: $1, $2, etc.
+   * SQLite: ?, ?, etc.
+   */
+  param(index: number): string {
+    if (this.dbType === 'sqlite') {
+      return '?';
+    }
+    return `$${index}`;
+  }
+
+  /**
+   * Build parameterized query with proper placeholders
+   * Returns SQL with placeholders and array of values
+   */
+  buildParamQuery(baseQuery: string, values: any[]): { sql: string; params: any[] } {
+    if (this.dbType === 'sqlite') {
+      // Replace all $N with ?
+      const sql = baseQuery.replace(/\$(\d+)/g, '?');
+      return { sql, params: values };
+    }
+    // PostgreSQL: keep $1, $2, etc.
+    return { sql: baseQuery, params: values };
+  }
 }

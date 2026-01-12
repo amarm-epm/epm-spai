@@ -1,5 +1,6 @@
 import { DatabaseAdapter } from '../database/adapter';
-import { getDatabase } from '../database/connection';
+import { getDatabase, getDbType } from '../database/connection';
+import { SQLBuilder } from '../database/sql-builder';
 import { logger } from '../config/logger';
 import {
   SearchResult,
@@ -10,12 +11,20 @@ import { createError } from '../middleware/errorHandler';
 
 export class SearchService {
   private db: DatabaseAdapter | null = null;
+  private sqlBuilder: SQLBuilder | null = null;
 
   private getDB(): DatabaseAdapter {
     if (!this.db) {
       this.db = getDatabase();
     }
     return this.db;
+  }
+
+  private getSQLBuilder(): SQLBuilder {
+    if (!this.sqlBuilder) {
+      this.sqlBuilder = new SQLBuilder(getDbType());
+    }
+    return this.sqlBuilder;
   }
 
   /**
@@ -44,11 +53,13 @@ export class SearchService {
       const values: any[] = [userId];
       let paramCounter = 2;
 
-      // Add search query condition - simple ILIKE for now
+      // Add search query condition - use SQL builder for dialect compatibility
+      const sqlBuilder = this.getSQLBuilder();
+      const searchParam = `$${paramCounter}`;
       conditions.push(`(
-        p.title ILIKE $${paramCounter} OR
-        p.content ILIKE $${paramCounter} OR
-        p.description ILIKE $${paramCounter}
+        ${sqlBuilder.ilike('p.title', searchParam)} OR
+        ${sqlBuilder.ilike('p.content', searchParam)} OR
+        ${sqlBuilder.ilike('p.description', searchParam)}
       )`);
       values.push(`%${query}%`);
       paramCounter++;
@@ -70,8 +81,10 @@ export class SearchService {
           INNER JOIN prompt_tags pt ON p.id = pt.prompt_id
           INNER JOIN tags t ON pt.tag_id = t.id
         `;
-        conditions.push(`t.name = ANY($${paramCounter++}::text[])`);
-        values.push(tags);
+        const sqlBuilder = this.getSQLBuilder();
+        const anyResult = sqlBuilder.any('t.name', `$${paramCounter++}`, tags);
+        conditions.push(anyResult.sql);
+        values.push(...anyResult.params);
       }
 
       const whereClause = conditions.join(' AND ');
@@ -122,7 +135,7 @@ export class SearchService {
           f.id as folder_id,
           f.name as folder_name,
           ${includeContent ? 'p.content,' : ''}
-          CASE WHEN p.title ILIKE $2 THEN 1.0 ELSE 0.5 END as relevance_score
+          CASE WHEN ${this.getSQLBuilder().ilike('p.title', '$2')} THEN 1.0 ELSE 0.5 END as relevance_score
         FROM prompts p
         LEFT JOIN folders f ON p.folder_id = f.id
         ${tagJoin}
@@ -146,15 +159,17 @@ export class SearchService {
       const tagsMap = new Map<string, string[]>();
 
       if (promptIds.length > 0) {
+        const sqlBuilder = this.getSQLBuilder();
+        const anyResult = sqlBuilder.any('pt.prompt_id', '$1', promptIds);
         const tagsQuery = `
           SELECT pt.prompt_id, t.name
           FROM prompt_tags pt
           INNER JOIN tags t ON pt.tag_id = t.id
-          WHERE pt.prompt_id = ANY($1::uuid[])
+          WHERE ${anyResult.sql}
           ORDER BY t.name
         `;
 
-        const tagsResult = await this.getDB().query(tagsQuery, [promptIds]);
+        const tagsResult = await this.getDB().query(tagsQuery, anyResult.params);
 
         tagsResult.rows.forEach(row => {
           if (!tagsMap.has(row.prompt_id)) {
@@ -223,13 +238,13 @@ export class SearchService {
         FROM prompts
         WHERE user_id = $1
           AND is_deleted = false
-          AND title ILIKE $2
+          AND ${this.getSQLBuilder().ilike('title', '$2')}
         UNION
         SELECT DISTINCT unnest(string_to_array(lower(name), ' ')) as word
         FROM tags
         WHERE user_id = $1
           AND is_deleted = false
-          AND name ILIKE $2
+          AND ${this.getSQLBuilder().ilike('name', '$2')}
         ORDER BY word
         LIMIT $3
       `;
@@ -267,9 +282,9 @@ export class SearchService {
         WHERE p.user_id = $1
           AND p.is_deleted = false
           AND (
-            p.title ILIKE $2 OR
-            p.content ILIKE $2 OR
-            p.description ILIKE $2
+            ${this.getSQLBuilder().ilike('p.title', '$2')} OR
+            ${this.getSQLBuilder().ilike('p.content', '$2')} OR
+            ${this.getSQLBuilder().ilike('p.description', '$2')}
           )
           ${selectedTags && selectedTags.length > 0 ? 'AND t.name != ALL($3::text[])' : ''}
         GROUP BY t.id, t.name
@@ -294,9 +309,9 @@ export class SearchService {
           AND p.is_deleted = false
           AND f.is_deleted = false
           AND (
-            p.title ILIKE $2 OR
-            p.content ILIKE $2 OR
-            p.description ILIKE $2
+            ${this.getSQLBuilder().ilike('p.title', '$2')} OR
+            ${this.getSQLBuilder().ilike('p.content', '$2')} OR
+            ${this.getSQLBuilder().ilike('p.description', '$2')}
           )
           ${selectedFolderId ? 'AND f.id != $3' : ''}
         GROUP BY f.id, f.name
@@ -376,12 +391,12 @@ export class SearchService {
           p.description,
           f.name as folder_name,
           f.path as folder_path,
-          CASE WHEN p.title ILIKE $2 THEN 1.0 ELSE 0.5 END as relevance
+          CASE WHEN ${this.getSQLBuilder().ilike('p.title', '$2')} THEN 1.0 ELSE 0.5 END as relevance
         FROM prompts p
         LEFT JOIN folders f ON p.folder_id = f.id
         WHERE p.user_id = $1
           AND p.is_deleted = false
-          AND p.title ILIKE $2
+          AND ${this.getSQLBuilder().ilike('p.title', '$2')}
         ORDER BY relevance DESC, p.updated_at DESC
         LIMIT $3
       `;
