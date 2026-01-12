@@ -404,10 +404,15 @@ BEGIN
         updated_at = datetime('now')
     WHERE prompt_id = NEW.id;
     
-    -- Update FTS5 index
-    UPDATE search_index_fts SET
-        searchable_content = NEW.title || ' ' || NEW.content || ' ' || COALESCE(NEW.description, '')
-    WHERE prompt_id = NEW.id;
+    -- Update FTS5 index (using INSERT OR REPLACE for virtual table)
+    DELETE FROM search_index_fts WHERE prompt_id = NEW.id;
+    INSERT INTO search_index_fts(rowid, searchable_content, prompt_id, user_id)
+    VALUES (
+        (SELECT rowid FROM search_index WHERE prompt_id = NEW.id),
+        NEW.title || ' ' || NEW.content || ' ' || COALESCE(NEW.description, ''),
+        NEW.id,
+        NEW.user_id
+    );
 END;
 
 CREATE TRIGGER trigger_maintain_search_index_delete

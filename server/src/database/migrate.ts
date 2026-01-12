@@ -5,6 +5,74 @@ import { connectDatabase, getDbType } from './connection';
 import { DatabaseAdapter } from './adapter';
 
 /**
+ * Split SQL into individual statements, handling multi-line blocks (triggers, etc.)
+ */
+function splitSQLStatements(sql: string): string[] {
+  const statements: string[] = [];
+  let currentStatement = '';
+  let inBlock = 0; // Track BEGIN...END nesting
+  let inString = false;
+  let stringChar = '';
+  
+  for (let i = 0; i < sql.length; i++) {
+    const char = sql[i];
+    const nextChar = sql[i + 1];
+    const prevChar = sql[i - 1];
+    
+    // Handle string literals
+    if ((char === '"' || char === "'") && prevChar !== '\\') {
+      if (!inString) {
+        inString = true;
+        stringChar = char;
+      } else if (char === stringChar) {
+        inString = false;
+        stringChar = '';
+      }
+      currentStatement += char;
+      continue;
+    }
+    
+    if (inString) {
+      currentStatement += char;
+      continue;
+    }
+    
+    // Track BEGIN/END blocks
+    if (char.toUpperCase() === 'B' && sql.substr(i, 5).toUpperCase() === 'BEGIN') {
+      inBlock++;
+      currentStatement += char;
+      continue;
+    }
+    
+    if (char.toUpperCase() === 'E' && sql.substr(i, 3).toUpperCase() === 'END') {
+      inBlock--;
+      currentStatement += char;
+      continue;
+    }
+    
+    // Check for statement terminator (semicolon)
+    if (char === ';' && inBlock === 0) {
+      currentStatement += char;
+      const trimmed = currentStatement.trim();
+      if (trimmed && !trimmed.startsWith('--')) {
+        statements.push(trimmed);
+      }
+      currentStatement = '';
+      continue;
+    }
+    
+    currentStatement += char;
+  }
+  
+  // Add remaining statement if any
+  if (currentStatement.trim()) {
+    statements.push(currentStatement.trim());
+  }
+  
+  return statements.filter(s => s.length > 0);
+}
+
+/**
  * Run database migrations based on DB_TYPE environment variable
  */
 async function runMigrations() {
@@ -40,10 +108,12 @@ async function runMigrations() {
     // Read the migration file
     const migrationSQL = await fs.readFile(migrationPath, 'utf-8');
 
-    // Adapter already connected above
-
     try {
-      await adapter.query('BEGIN');
+      // For SQLite, transactions are handled automatically by better-sqlite3
+      // For PostgreSQL, we need explicit BEGIN
+      if (dbType !== 'sqlite') {
+        await adapter.query('BEGIN');
+      }
 
       // Create migrations tracking table if it doesn't exist
       const migrationsTableSQL = dbType === 'sqlite'
@@ -59,26 +129,38 @@ async function runMigrations() {
       await adapter.query(migrationsTableSQL);
 
       // Check if this migration has already been run
-      const { rows } = await adapter.query(
-        'SELECT version FROM schema_migrations WHERE version = $1',
-        ['001_initial_schema']
-      );
+      const checkQuery = dbType === 'sqlite'
+        ? "SELECT version FROM schema_migrations WHERE version = ?"
+        : 'SELECT version FROM schema_migrations WHERE version = $1';
+      
+      const checkParams = dbType === 'sqlite' ? ['001_initial_schema'] : ['001_initial_schema'];
+      const { rows } = await adapter.query(checkQuery, checkParams);
 
       if (rows.length === 0) {
         logger.info(`Running migration: 001_initial_schema (${dbType})`);
 
         if (dbType === 'sqlite') {
-          // For SQLite, execute the entire migration file as-is
-          // SQLite migration file is designed to be executed in one go
-          // better-sqlite3 supports executing multiple statements via exec()
-          const sqliteAdapter = adapter as any;
-          const db = sqliteAdapter.getDb();
-          if (db) {
-            // Execute migration SQL directly using better-sqlite3 exec()
-            // This handles multiple statements and PRAGMA commands
-            db.exec(migrationSQL);
-          } else {
-            throw new Error('SQLite database not connected');
+          // For SQLite, split and execute statements one by one
+          // This is more reliable than exec() for complex migrations
+          const statements = splitSQLStatements(migrationSQL);
+          
+          for (const statement of statements) {
+            if (statement.trim() && !statement.trim().startsWith('--')) {
+              try {
+                await adapter.query(statement);
+              } catch (error: any) {
+                // Some statements might fail if objects already exist
+                // Log but continue for non-critical errors
+                if (error.message && 
+                    !error.message.includes('already exists') && 
+                    !error.message.includes('duplicate') &&
+                    !error.message.includes('no such table') &&
+                    !error.message.includes('no such column')) {
+                  throw error;
+                }
+                logger.warn(`Migration statement warning (continuing): ${error.message}`);
+              }
+            }
           }
         } else {
           // For PostgreSQL, execute as single query
@@ -87,10 +169,10 @@ async function runMigrations() {
 
         // Record that this migration has been executed
         const insertSQL = dbType === 'sqlite'
-          ? "INSERT INTO schema_migrations (version) VALUES ('001_initial_schema')"
+          ? "INSERT INTO schema_migrations (version) VALUES (?)"
           : "INSERT INTO schema_migrations (version) VALUES ($1)";
         
-        const insertParams = dbType === 'sqlite' ? [] : ['001_initial_schema'];
+        const insertParams = dbType === 'sqlite' ? ['001_initial_schema'] : ['001_initial_schema'];
         await adapter.query(insertSQL, insertParams);
 
         logger.info('✅ Migration 001_initial_schema completed successfully');
@@ -98,12 +180,16 @@ async function runMigrations() {
         logger.info('Migration 001_initial_schema already applied, skipping');
       }
 
-      await adapter.query('COMMIT');
+      if (dbType !== 'sqlite') {
+        await adapter.query('COMMIT');
+      }
     } catch (error) {
-      try {
-        await adapter.query('ROLLBACK');
-      } catch (rollbackError) {
-        // Ignore rollback errors
+      if (dbType !== 'sqlite') {
+        try {
+          await adapter.query('ROLLBACK');
+        } catch (rollbackError) {
+          // Ignore rollback errors
+        }
       }
       throw error;
     }

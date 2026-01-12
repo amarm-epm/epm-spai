@@ -54,24 +54,34 @@ export class SQLiteAdapter implements DatabaseAdapter {
       const sqliteParams = params || [];
 
       const stmt = this.db.prepare(sqliteQuery);
-      const result = stmt.all(...sqliteParams);
       
-      // Get rowCount from changes() or result length
-      let rowCount = result.length;
-      try {
-        const changes = this.db.prepare('SELECT changes()').get() as { 'changes()': number };
-        if (changes && changes['changes()'] !== undefined) {
-          rowCount = changes['changes()'];
-        }
-      } catch {
-        // If changes() fails, use result length
-        rowCount = result.length;
-      }
+      // Determine if this is a data-returning query or a command
+      const trimmedQuery = sqliteQuery.trim().toUpperCase();
+      const isCommand = trimmedQuery.startsWith('BEGIN') || 
+                       trimmedQuery.startsWith('COMMIT') || 
+                       trimmedQuery.startsWith('ROLLBACK') ||
+                       trimmedQuery.startsWith('INSERT') ||
+                       trimmedQuery.startsWith('UPDATE') ||
+                       trimmedQuery.startsWith('DELETE') ||
+                       trimmedQuery.startsWith('CREATE') ||
+                       trimmedQuery.startsWith('DROP') ||
+                       trimmedQuery.startsWith('ALTER');
 
-      return { 
-        rows: result as any[], 
-        rowCount 
-      };
+      if (isCommand) {
+        // For commands, use run() which doesn't return data
+        const result = stmt.run(...sqliteParams);
+        return {
+          rows: [],
+          rowCount: result.changes || 0
+        };
+      } else {
+        // For SELECT queries, use all() to get rows
+        const result = stmt.all(...sqliteParams);
+        return {
+          rows: result as any[],
+          rowCount: result.length
+        };
+      }
     } catch (error) {
       logger.error('SQLite query error:', { query: text, error });
       throw error;
