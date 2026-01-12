@@ -55,16 +55,35 @@ export class SQLiteAdapter implements DatabaseAdapter {
 
       const stmt = this.db.prepare(sqliteQuery);
       const result = stmt.all(...sqliteParams);
-      const changes = this.db.prepare('SELECT changes()').get() as { 'changes()': number };
+      
+      // Get rowCount from changes() or result length
+      let rowCount = result.length;
+      try {
+        const changes = this.db.prepare('SELECT changes()').get() as { 'changes()': number };
+        if (changes && changes['changes()'] !== undefined) {
+          rowCount = changes['changes()'];
+        }
+      } catch {
+        // If changes() fails, use result length
+        rowCount = result.length;
+      }
 
       return { 
         rows: result as any[], 
-        rowCount: changes['changes()'] || result.length 
+        rowCount 
       };
     } catch (error) {
       logger.error('SQLite query error:', { query: text, error });
       throw error;
     }
+  }
+
+  /**
+   * Execute raw SQL (for migrations)
+   * Exposes the underlying database instance for exec()
+   */
+  getDb(): Database.Database | null {
+    return this.db;
   }
 
   async beginTransaction(): Promise<void> {
@@ -97,6 +116,13 @@ export class SQLiteAdapter implements DatabaseAdapter {
 
   getDbType(): 'sqlite' {
     return 'sqlite';
+  }
+
+  /**
+   * Get the underlying database instance (for migrations)
+   */
+  getDb(): Database.Database | null {
+    return this.db;
   }
 
   /**
