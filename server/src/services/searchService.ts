@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { DatabaseAdapter } from '../database/adapter';
 import { getDatabase } from '../database/connection';
 import { logger } from '../config/logger';
 import {
@@ -9,9 +9,9 @@ import {
 import { createError } from '../middleware/errorHandler';
 
 export class SearchService {
-  private db: Pool | null = null;
+  private db: DatabaseAdapter | null = null;
 
-  private getDB(): Pool {
+  private getDB(): DatabaseAdapter {
     if (!this.db) {
       this.db = getDatabase();
     }

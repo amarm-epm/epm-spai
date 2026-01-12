@@ -1,4 +1,4 @@
-import { Pool, PoolClient } from 'pg';
+import { DatabaseAdapter } from '../database/adapter';
 import { getDatabase } from '../database/connection';
 import { logger } from '../config/logger';
 import {
@@ -12,9 +12,9 @@ import {
 import { createError } from '../middleware/errorHandler';
 
 export class FolderService {
-  private db: Pool | null = null;
+  private db: DatabaseAdapter | null = null;
 
-  private getDB(): Pool {
+  private getDB(): DatabaseAdapter {
     if (!this.db) {
       this.db = getDatabase();
     }
@@ -221,30 +221,32 @@ export class FolderService {
    * Create a new folder
    */
   async createFolder(userId: string, input: CreateFolderInput): Promise<Folder> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Validate parent folder exists and belongs to user
       if (input.parentId) {
-        const parentCheck = await client.query(
+        const parentCheck = await db.query(
           'SELECT id, depth FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
           [input.parentId, userId]
         );
 
         if (parentCheck.rows.length === 0) {
+          await db.query('ROLLBACK');
           throw createError('Parent folder not found', 404);
         }
 
         const parentDepth = parentCheck.rows[0].depth;
         if (parentDepth >= 19) { // Max depth is 20, so parent can be at most 19
+          await db.query('ROLLBACK');
           throw createError('Maximum folder depth exceeded', 422);
         }
       }
 
       // Check for duplicate names at the same level
-      const duplicateCheck = await client.query(`
+      const duplicateCheck = await db.query(`
         SELECT id FROM folders
         WHERE user_id = $1
           AND name = $2
@@ -253,6 +255,7 @@ export class FolderService {
       `, input.parentId ? [userId, input.name, input.parentId] : [userId, input.name]);
 
       if (duplicateCheck.rows.length > 0) {
+        await db.query('ROLLBACK');
         throw createError('A folder with this name already exists at this location', 409);
       }
 
@@ -263,7 +266,7 @@ export class FolderService {
         RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
       `;
 
-      const result = await client.query(insertQuery, [
+      const result = await db.query(insertQuery, [
         userId,
         input.parentId || null,
         input.name,
@@ -272,7 +275,7 @@ export class FolderService {
         input.metadata || {},
       ]);
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
       const row = result.rows[0];
       return {
@@ -291,9 +294,13 @@ export class FolderService {
       };
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
-      if (error.message.includes('Circular reference detected')) {
+      if (error.message && error.message.includes('Circular reference detected')) {
         throw createError('Circular reference detected in folder hierarchy', 422);
       }
 
@@ -303,8 +310,6 @@ export class FolderService {
 
       logger.error('Error creating folder:', error);
       throw createError('Failed to create folder', 500);
-    } finally {
-      client.release();
     }
   }
 
@@ -312,24 +317,25 @@ export class FolderService {
    * Update folder
    */
   async updateFolder(id: string, userId: string, input: UpdateFolderInput): Promise<Folder> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Check if folder exists and belongs to user
-      const existingFolder = await client.query(
+      const existingFolder = await db.query(
         'SELECT id, parent_id, name FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
         [id, userId]
       );
 
       if (existingFolder.rows.length === 0) {
+        await db.query('ROLLBACK');
         throw createError('Folder not found', 404);
       }
 
       // Check for duplicate names if name is being changed
       if (input.name && input.name !== existingFolder.rows[0].name) {
-        const duplicateCheck = await client.query(`
+        const duplicateCheck = await db.query(`
           SELECT id FROM folders
           WHERE user_id = $1
             AND name = $2
@@ -342,6 +348,7 @@ export class FolderService {
         );
 
         if (duplicateCheck.rows.length > 0) {
+          await db.query('ROLLBACK');
           throw createError('A folder with this name already exists at this location', 409);
         }
       }
@@ -367,6 +374,7 @@ export class FolderService {
       }
 
       if (updates.length === 0) {
+        await db.query('ROLLBACK');
         throw createError('No valid fields to update', 400);
       }
 
@@ -377,9 +385,9 @@ export class FolderService {
         RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
       `;
 
-      const result = await client.query(updateQuery, values);
+      const result = await db.query(updateQuery, values);
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
       const row = result.rows[0];
       return {
@@ -398,7 +406,11 @@ export class FolderService {
       };
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
       if (error.statusCode) {
         throw error;
@@ -406,8 +418,6 @@ export class FolderService {
 
       logger.error('Error updating folder:', error);
       throw createError('Failed to update folder', 500);
-    } finally {
-      client.release();
     }
   }
 
@@ -415,40 +425,43 @@ export class FolderService {
    * Move folder to different parent
    */
   async moveFolder(id: string, userId: string, input: MoveFolderInput): Promise<Folder> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Check if folder exists and belongs to user
-      const existingFolder = await client.query(
+      const existingFolder = await db.query(
         'SELECT id, parent_id, name FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
         [id, userId]
       );
 
       if (existingFolder.rows.length === 0) {
+        await db.query('ROLLBACK');
         throw createError('Folder not found', 404);
       }
 
       // Validate new parent folder if specified
       if (input.parentId) {
         // Check if new parent exists and belongs to user
-        const parentCheck = await client.query(
+        const parentCheck = await db.query(
           'SELECT id, depth FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
           [input.parentId, userId]
         );
 
         if (parentCheck.rows.length === 0) {
+          await db.query('ROLLBACK');
           throw createError('Parent folder not found', 404);
         }
 
         // Prevent moving folder to itself or its descendant
         if (input.parentId === id) {
+          await db.query('ROLLBACK');
           throw createError('Cannot move folder to itself', 422);
         }
 
         // Check if new parent would create excessive depth
-        const maxChildDepth = await client.query(`
+        const maxChildDepth = await db.query(`
           WITH RECURSIVE folder_descendants AS (
             SELECT id, depth, 0 as descendant_depth
             FROM folders
@@ -469,13 +482,14 @@ export class FolderService {
         const maxDescendantDepth = maxChildDepth.rows[0].max_descendant_depth || 0;
 
         if (parentDepth + maxDescendantDepth + 1 > 20) {
+          await db.query('ROLLBACK');
           throw createError('Move would exceed maximum folder depth', 422);
         }
       }
 
       // Check for duplicate names at the new location
       if (input.parentId !== existingFolder.rows[0].parent_id) {
-        const duplicateCheck = await client.query(`
+        const duplicateCheck = await db.query(`
           SELECT id FROM folders
           WHERE user_id = $1
             AND name = $2
@@ -488,6 +502,7 @@ export class FolderService {
         );
 
         if (duplicateCheck.rows.length > 0) {
+          await db.query('ROLLBACK');
           throw createError('A folder with this name already exists at the destination', 409);
         }
       }
@@ -508,6 +523,7 @@ export class FolderService {
       }
 
       if (updates.length === 0) {
+        await db.query('ROLLBACK');
         throw createError('No valid fields to update', 400);
       }
 
@@ -518,9 +534,9 @@ export class FolderService {
         RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
       `;
 
-      const result = await client.query(updateQuery, values);
+      const result = await db.query(updateQuery, values);
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
       const row = result.rows[0];
       return {
@@ -539,9 +555,13 @@ export class FolderService {
       };
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
-      if (error.message.includes('Circular reference detected')) {
+      if (error.message && error.message.includes('Circular reference detected')) {
         throw createError('Circular reference detected in folder hierarchy', 422);
       }
 
@@ -551,8 +571,6 @@ export class FolderService {
 
       logger.error('Error moving folder:', error);
       throw createError('Failed to move folder', 500);
-    } finally {
-      client.release();
     }
   }
 
@@ -560,61 +578,68 @@ export class FolderService {
    * Delete folder (soft delete)
    */
   async deleteFolder(id: string, userId: string, force = false): Promise<void> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Check if folder exists and belongs to user
-      const existingFolder = await client.query(
+      const existingFolder = await db.query(
         'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
         [id, userId]
       );
 
       if (existingFolder.rows.length === 0) {
+        await db.query('ROLLBACK');
         throw createError('Folder not found', 404);
       }
 
       // Check if folder has child folders
-      const childFolders = await client.query(
+      const childFolders = await db.query(
         'SELECT COUNT(*) as count FROM folders WHERE parent_id = $1 AND user_id = $2 AND is_deleted = false',
         [id, userId]
       );
 
       if (parseInt(childFolders.rows[0].count) > 0) {
+        await db.query('ROLLBACK');
         throw createError('Cannot delete folder that contains subfolders', 422);
       }
 
       // Check if folder has prompts (unless force delete)
       if (!force) {
-        const prompts = await client.query(
+        const prompts = await db.query(
           'SELECT COUNT(*) as count FROM prompts WHERE folder_id = $1 AND user_id = $2 AND is_deleted = false',
           [id, userId]
         );
 
         if (parseInt(prompts.rows[0].count) > 0) {
+          await db.query('ROLLBACK');
           throw createError('Cannot delete folder that contains prompts. Use force=true to delete anyway.', 422);
         }
       }
 
       // Soft delete the folder
-      await client.query(
+      await db.query(
         'UPDATE folders SET is_deleted = true, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND user_id = $2',
         [id, userId]
       );
 
       // If force delete, move prompts to root (no folder)
       if (force) {
-        await client.query(
+        await db.query(
           'UPDATE prompts SET folder_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE folder_id = $1 AND user_id = $2',
           [id, userId]
         );
       }
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
       if (error.statusCode) {
         throw error;
@@ -622,8 +647,6 @@ export class FolderService {
 
       logger.error('Error deleting folder:', error);
       throw createError('Failed to delete folder', 500);
-    } finally {
-      client.release();
     }
   }
 

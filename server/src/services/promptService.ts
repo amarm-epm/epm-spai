@@ -1,4 +1,4 @@
-import { Pool, PoolClient } from 'pg';
+import { DatabaseAdapter } from '../database/adapter';
 import { getDatabase } from '../database/connection';
 import { logger } from '../config/logger';
 import {
@@ -13,9 +13,9 @@ import {
 import { createError } from '../middleware/errorHandler';
 
 export class PromptService {
-  private db: Pool | null = null;
+  private db: DatabaseAdapter | null = null;
 
-  private getDB(): Pool {
+  private getDB(): DatabaseAdapter {
     if (!this.db) {
       this.db = getDatabase();
     }
@@ -321,14 +321,14 @@ export class PromptService {
    * Create a new prompt
    */
   async createPrompt(userId: string, input: CreatePromptInput): Promise<PromptWithTags> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Validate folder if specified
       if (input.folderId) {
-        const folderCheck = await client.query(
+        const folderCheck = await db.query(
           'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
           [input.folderId, userId]
         );
@@ -349,7 +349,7 @@ export class PromptService {
                   created_at, updated_at
       `;
 
-      const promptResult = await client.query(insertPromptQuery, [
+      const promptResult = await db.query(insertPromptQuery, [
         userId,
         input.folderId || null,
         input.title,
@@ -369,14 +369,14 @@ export class PromptService {
         // Get or create tags
         for (const tagName of input.tags) {
           // Try to get existing tag
-          let tagResult = await client.query(
+          let tagResult = await db.query(
             'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = false',
             [userId, tagName]
           );
 
           if (tagResult.rows.length === 0) {
             // Create new tag
-            tagResult = await client.query(
+            tagResult = await db.query(
               'INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id, name, color, description',
               [userId, tagName]
             );
@@ -386,14 +386,14 @@ export class PromptService {
           tags.push(tag);
 
           // Associate tag with prompt
-          await client.query(
+          await db.query(
             'INSERT INTO prompt_tags (prompt_id, tag_id, created_by) VALUES ($1, $2, $3)',
             [promptId, tag.id, userId]
           );
         }
       }
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
       return {
         id: prompt.id,
@@ -416,7 +416,11 @@ export class PromptService {
       };
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
       if (error.statusCode) {
         throw error;
@@ -425,7 +429,6 @@ export class PromptService {
       logger.error('Error creating prompt:', error);
       throw createError('Failed to create prompt', 500);
     } finally {
-      client.release();
     }
   }
 
@@ -433,13 +436,13 @@ export class PromptService {
    * Update prompt
    */
   async updatePrompt(id: string, userId: string, input: UpdatePromptInput): Promise<PromptWithTags> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Check if prompt exists and belongs to user
-      const existingPrompt = await client.query(
+      const existingPrompt = await db.query(
         'SELECT id FROM prompts WHERE id = $1 AND user_id = $2 AND is_deleted = false',
         [id, userId]
       );
@@ -450,7 +453,7 @@ export class PromptService {
 
       // Validate folder if specified
       if (input.folderId) {
-        const folderCheck = await client.query(
+        const folderCheck = await db.query(
           'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
           [input.folderId, userId]
         );
@@ -521,11 +524,11 @@ export class PromptService {
                     created_at, updated_at
         `;
 
-        const result = await client.query(updateQuery, values);
+        const result = await db.query(updateQuery, values);
         updatedPrompt = result.rows[0];
       } else {
         // If only tags are being updated, get current prompt data
-        const result = await client.query(
+        const result = await db.query(
           `SELECT id, user_id, folder_id, title, content, description, variables, metadata,
                   usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted,
                   created_at, updated_at
@@ -539,20 +542,20 @@ export class PromptService {
       let tags: any[] = [];
       if (input.tags !== undefined) {
         // Remove existing tag associations
-        await client.query('DELETE FROM prompt_tags WHERE prompt_id = $1', [id]);
+        await db.query('DELETE FROM prompt_tags WHERE prompt_id = $1', [id]);
 
         // Add new tag associations
         if (input.tags.length > 0) {
           for (const tagName of input.tags) {
             // Get or create tag
-            let tagResult = await client.query(
+            let tagResult = await db.query(
               'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = false',
               [userId, tagName]
             );
 
             if (tagResult.rows.length === 0) {
               // Create new tag
-              tagResult = await client.query(
+              tagResult = await db.query(
                 'INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id, name, color, description',
                 [userId, tagName]
               );
@@ -562,7 +565,7 @@ export class PromptService {
             tags.push(tag);
 
             // Associate tag with prompt
-            await client.query(
+            await db.query(
               'INSERT INTO prompt_tags (prompt_id, tag_id, created_by) VALUES ($1, $2, $3)',
               [id, tag.id, userId]
             );
@@ -570,7 +573,7 @@ export class PromptService {
         }
       } else {
         // Get existing tags
-        const tagsResult = await client.query(`
+        const tagsResult = await db.query(`
           SELECT t.id, t.name, t.color, t.description
           FROM prompt_tags pt
           INNER JOIN tags t ON pt.tag_id = t.id
@@ -580,7 +583,7 @@ export class PromptService {
         tags = tagsResult.rows;
       }
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
       return {
         id: updatedPrompt.id,
@@ -603,7 +606,11 @@ export class PromptService {
       };
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
       if (error.statusCode) {
         throw error;
@@ -612,7 +619,6 @@ export class PromptService {
       logger.error('Error updating prompt:', error);
       throw createError('Failed to update prompt', 500);
     } finally {
-      client.release();
     }
   }
 
@@ -644,10 +650,10 @@ export class PromptService {
    * Duplicate prompt
    */
   async duplicatePrompt(id: string, userId: string, title?: string, folderId?: string): Promise<PromptWithTags> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Get original prompt
       const originalPrompt = await this.getPromptById(id, userId);
@@ -657,7 +663,7 @@ export class PromptService {
 
       // Validate folder if specified
       if (folderId) {
-        const folderCheck = await client.query(
+        const folderCheck = await db.query(
           'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
           [folderId, userId]
         );
@@ -681,7 +687,7 @@ export class PromptService {
                   created_at, updated_at
       `;
 
-      const result = await client.query(insertQuery, [
+      const result = await db.query(insertQuery, [
         userId,
         newFolderId,
         newTitle,
@@ -698,13 +704,13 @@ export class PromptService {
       const tags: any[] = [];
       for (const tag of originalPrompt.tags) {
         tags.push(tag);
-        await client.query(
+        await db.query(
           'INSERT INTO prompt_tags (prompt_id, tag_id, created_by) VALUES ($1, $2, $3)',
           [newPrompt.id, tag.id, userId]
         );
       }
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
       return {
         id: newPrompt.id,
@@ -727,7 +733,11 @@ export class PromptService {
       };
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
       if (error.statusCode) {
         throw error;
@@ -736,7 +746,6 @@ export class PromptService {
       logger.error('Error duplicating prompt:', error);
       throw createError('Failed to duplicate prompt', 500);
     } finally {
-      client.release();
     }
   }
 
@@ -772,13 +781,13 @@ export class PromptService {
    * Bulk update prompts
    */
   async bulkUpdate(userId: string, input: BulkUpdateInput): Promise<{ updated: number }> {
-    const client = await this.getDB().connect();
+    const db = this.getDB();
 
     try {
-      await client.query('BEGIN');
+      await db.query('BEGIN');
 
       // Verify all prompts belong to the user
-      const promptCheck = await client.query(
+      const promptCheck = await db.query(
         'SELECT COUNT(*) as count FROM prompts WHERE id = ANY($1::uuid[]) AND user_id = $2 AND is_deleted = false',
         [input.promptIds, userId]
       );
@@ -799,7 +808,7 @@ export class PromptService {
           }
 
           // Validate folder exists
-          const folderCheck = await client.query(
+          const folderCheck = await db.query(
             'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
             [input.data.folderId, userId]
           );
@@ -844,15 +853,19 @@ export class PromptService {
           throw createError('Invalid operation', 400);
       }
 
-      const result = await client.query(query, values);
+      const result = await db.query(query, values);
       updated = result.rowCount || 0;
 
-      await client.query('COMMIT');
+      await db.query('COMMIT');
 
       return { updated };
 
     } catch (error) {
-      await client.query('ROLLBACK');
+      try {
+        await db.query('ROLLBACK');
+      } catch (rollbackError) {
+        // Ignore rollback errors
+      }
 
       if (error.statusCode) {
         throw error;
@@ -861,7 +874,6 @@ export class PromptService {
       logger.error('Error in bulk update:', error);
       throw createError('Failed to perform bulk update', 500);
     } finally {
-      client.release();
     }
   }
 

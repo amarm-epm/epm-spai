@@ -1,60 +1,60 @@
-import { Pool } from 'pg';
+import { DatabaseAdapter } from './adapter';
+import { PostgreSQLAdapter } from './adapters/postgres';
+import { SQLiteAdapter } from './adapters/sqlite';
 import { logger } from '../config/logger';
 
-let pool: Pool;
+let adapter: DatabaseAdapter | null = null;
 
-export const connectDatabase = async (): Promise<Pool> => {
-  if (pool) {
-    return pool;
+/**
+ * Connect to the database based on DB_TYPE environment variable
+ * Defaults to SQLite if not specified
+ */
+export const connectDatabase = async (): Promise<DatabaseAdapter> => {
+  if (adapter) {
+    return adapter;
   }
 
   // Default to SQLite if DB_TYPE is not set
-  // Note: SQLite adapter implementation is pending - currently falls back to PostgreSQL
   const dbType = (process.env.DB_TYPE || 'sqlite').toLowerCase();
-  
-  // For SQLite, use default path if DATABASE_URL is not provided
+
   if (dbType === 'sqlite') {
     const dbPath = process.env.DATABASE_URL || './data/prompt_library.db';
-    // TODO: Implement SQLite adapter
-    // For now, throw error to indicate SQLite is not yet implemented
-    throw new Error('SQLite adapter not yet implemented. Set DB_TYPE=postgresql or implement SQLite adapter.');
+    adapter = new SQLiteAdapter(dbPath);
+    await adapter.connect();
+    logger.info(`Connected to SQLite database: ${dbPath}`);
+  } else if (dbType === 'postgresql' || dbType === 'postgres') {
+    const connectionString = process.env.DATABASE_URL;
+
+    if (!connectionString) {
+      throw new Error('DATABASE_URL environment variable is required for PostgreSQL');
+    }
+
+    adapter = new PostgreSQLAdapter(connectionString);
+    await adapter.connect();
+    logger.info('Connected to PostgreSQL database');
+  } else {
+    throw new Error(`Unsupported database type: ${dbType}. Use 'sqlite' or 'postgresql'`);
   }
 
-  const connectionString = process.env.DATABASE_URL;
-
-  if (!connectionString) {
-    throw new Error('DATABASE_URL environment variable is required for PostgreSQL');
-  }
-
-  pool = new Pool({
-    connectionString,
-    ssl: process.env.NODE_ENV === 'production' ? { rejectUnauthorized: false } : false,
-    max: 20,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 2000,
-  });
-
-  // Test the connection
-  try {
-    const client = await pool.connect();
-    logger.info('Database connection established successfully');
-    client.release();
-  } catch (error) {
-    logger.error('Failed to connect to database:', error);
-    throw error;
-  }
-
-  // Handle pool errors
-  pool.on('error', (err) => {
-    logger.error('Unexpected error on idle client', err);
-  });
-
-  return pool;
+  return adapter;
 };
 
-export const getDatabase = (): Pool => {
-  if (!pool) {
+/**
+ * Get the database adapter instance
+ */
+export const getDatabase = (): DatabaseAdapter => {
+  if (!adapter) {
     throw new Error('Database not initialized. Call connectDatabase() first.');
   }
-  return pool;
+  return adapter;
+};
+
+/**
+ * Get the current database type
+ */
+export const getDbType = (): 'postgresql' | 'sqlite' => {
+  if (adapter) {
+    return adapter.getDbType();
+  }
+  return (process.env.DB_TYPE || 'sqlite').toLowerCase() as 'postgresql' | 'sqlite';
 };
