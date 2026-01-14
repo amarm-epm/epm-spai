@@ -9,7 +9,7 @@ export interface DatabaseAdapter {
    * @param params Query parameters
    * @returns Query result with rows array and rowCount
    */
-  query(text: string, params?: any[]): Promise<{ rows: any[]; rowCount: number }>;
+  query(text: string, params?: any[]): Promise<{ rows: any[]; rowCount: number; lastInsertRowid?: number | bigint }>;
 
   /**
    * Connect to the database

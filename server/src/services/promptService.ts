@@ -2,6 +2,7 @@ import { DatabaseAdapter } from '../database/adapter';
 import { getDatabase, getDbType } from '../database/connection';
 import { SQLBuilder } from '../database/sql-builder';
 import { logger } from '../config/logger';
+import { randomUUID } from 'crypto';
 import {
   Prompt,
   PromptWithTags,
@@ -354,17 +355,19 @@ export class PromptService {
       }
 
       // Insert the prompt
-      const insertPromptQuery = `
-        INSERT INTO prompts (
-          user_id, folder_id, title, content, description, variables, metadata, is_template
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        RETURNING id, user_id, folder_id, title, content, description, variables, metadata,
-                  usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted,
-                  created_at, updated_at
-      `;
-
-      const promptResult = await db.query(insertPromptQuery, [
+      const sqlBuilder = this.getSQLBuilder();
+      const dbType = getDbType();
+      
+      // Generate UUID for the prompt
+      const promptId = randomUUID();
+      
+      // Prepare parameters
+      const isTemplateValue = dbType === 'sqlite' 
+        ? (input.isTemplate ? 1 : 0)
+        : (input.isTemplate || false);
+      
+      const insertParams = [
+        promptId, // Include UUID in INSERT
         userId,
         input.folderId || null,
         input.title,
@@ -372,11 +375,51 @@ export class PromptService {
         input.description || null,
         JSON.stringify(input.variables || []),
         JSON.stringify(input.metadata || {}),
-        input.isTemplate || false,
-      ]);
+        isTemplateValue,
+      ];
 
-      const prompt = promptResult.rows[0];
-      const promptId = prompt.id;
+      let prompt: any;
+
+      if (dbType === 'sqlite') {
+        // SQLite: INSERT with UUID, then SELECT
+        const insertQuery = `
+          INSERT INTO prompts (
+            id, user_id, folder_id, title, content, description, variables, metadata, is_template
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `;
+        
+        const { sql: insertSQL, params } = sqlBuilder.buildParamQuery(insertQuery, insertParams);
+        await db.query(insertSQL, params);
+        
+        // Fetch the created prompt using the UUID we generated
+        const selectQuery = `
+          SELECT id, user_id, folder_id, title, content, description, variables, metadata,
+                 usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted,
+                 created_at, updated_at
+          FROM prompts
+          WHERE id = ?
+        `;
+        const promptResult = await db.query(selectQuery, [promptId]);
+        if (!promptResult.rows || promptResult.rows.length === 0) {
+          throw new Error(`Failed to fetch created prompt with id: ${promptId}`);
+        }
+        prompt = promptResult.rows[0];
+      } else {
+        // PostgreSQL: Use RETURNING with UUID
+        const insertPromptQuery = `
+          INSERT INTO prompts (
+            id, user_id, folder_id, title, content, description, variables, metadata, is_template
+          )
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          RETURNING id, user_id, folder_id, title, content, description, variables, metadata,
+                    usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted,
+                    created_at, updated_at
+        `;
+        
+        const promptResult = await db.query(insertPromptQuery, insertParams);
+        prompt = promptResult.rows[0];
+      }
 
       // Handle tags if provided
       const tags: any[] = [];
@@ -384,17 +427,29 @@ export class PromptService {
         // Get or create tags
         for (const tagName of input.tags) {
           // Try to get existing tag
-          let tagResult = await db.query(
-            'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = false',
-            [userId, tagName]
-          );
+          const tagSelectQuery = dbType === 'sqlite'
+            ? 'SELECT id, name, color, description FROM tags WHERE user_id = ? AND name = ? AND is_deleted = 0'
+            : 'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = false';
+          
+          const tagSelectParams = dbType === 'sqlite' ? [userId, tagName] : [userId, tagName];
+          const { sql: tagSelectSQL, params: tagSelectParamsFinal } = sqlBuilder.buildParamQuery(tagSelectQuery, tagSelectParams);
+          let tagResult = await db.query(tagSelectSQL, tagSelectParamsFinal);
 
           if (tagResult.rows.length === 0) {
             // Create new tag
-            tagResult = await db.query(
-              'INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id, name, color, description',
-              [userId, tagName]
-            );
+            if (dbType === 'sqlite') {
+              const insertTagQuery = 'INSERT INTO tags (user_id, name) VALUES (?, ?)';
+              await db.query(insertTagQuery, [userId, tagName]);
+              const lastIdResult = await db.query('SELECT last_insert_rowid() as id', []);
+              const tagId = lastIdResult.rows[0].id;
+              const tagFetchQuery = 'SELECT id, name, color, description FROM tags WHERE id = ?';
+              tagResult = await db.query(tagFetchQuery, [tagId]);
+            } else {
+              tagResult = await db.query(
+                'INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id, name, color, description',
+                [userId, tagName]
+              );
+            }
           }
 
           const tag = tagResult.rows[0];

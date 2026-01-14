@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import * as fsSync from 'fs';
 import path from 'path';
 import { logger } from '../config/logger';
 import { connectDatabase, getDbType } from './connection';
@@ -90,20 +91,35 @@ async function runMigrations() {
       ? '001_initial_schema.sqlite.sql'
       : '001_initial_schema.sql';
     
+    // Find project root (where database/ directory is)
+    let projectRoot = process.cwd();
+    
+    // If we're in server/ directory, go up one level
+    if (path.basename(projectRoot) === 'server') {
+      projectRoot = path.resolve(projectRoot, '..');
+    }
+    
+    // Check if database/ directory exists
+    const databaseDir = path.join(projectRoot, 'database', 'migrations');
+    if (!fsSync.existsSync(databaseDir)) {
+      // Try going up one more level
+      const parentRoot = path.resolve(projectRoot, '..');
+      if (fs.existsSync(path.join(parentRoot, 'database', 'migrations'))) {
+        projectRoot = parentRoot;
+      }
+    }
+    
     const migrationPath = path.join(
-      process.cwd(),
-      '..',
+      projectRoot,
       'database',
       'migrations',
       migrationFileName
     );
 
-    // Check if migration file exists
-    try {
-      await fs.access(migrationPath);
-    } catch (error) {
-      throw new Error(`Migration file not found: ${migrationPath}`);
-    }
+      // Check if migration file exists
+      if (!fsSync.existsSync(migrationPath)) {
+        throw new Error(`Migration file not found: ${migrationPath}`);
+      }
 
     // Read the migration file
     const migrationSQL = await fs.readFile(migrationPath, 'utf-8');
@@ -129,14 +145,22 @@ async function runMigrations() {
       await adapter.query(migrationsTableSQL);
 
       // Check if this migration has already been run
-      const checkQuery = dbType === 'sqlite'
-        ? "SELECT version FROM schema_migrations WHERE version = ?"
-        : 'SELECT version FROM schema_migrations WHERE version = $1';
-      
-      const checkParams = dbType === 'sqlite' ? ['001_initial_schema'] : ['001_initial_schema'];
-      const { rows } = await adapter.query(checkQuery, checkParams);
+      // First check if schema_migrations table exists and has the record
+      let migrationAlreadyApplied = false;
+      try {
+        const checkQuery = dbType === 'sqlite'
+          ? "SELECT version FROM schema_migrations WHERE version = ?"
+          : 'SELECT version FROM schema_migrations WHERE version = $1';
+        
+        const checkParams = dbType === 'sqlite' ? ['001_initial_schema'] : ['001_initial_schema'];
+        const { rows } = await adapter.query(checkQuery, checkParams);
+        migrationAlreadyApplied = rows.length > 0;
+      } catch (error) {
+        // Table doesn't exist yet, migration not applied
+        migrationAlreadyApplied = false;
+      }
 
-      if (rows.length === 0) {
+      if (!migrationAlreadyApplied) {
         logger.info(`Running migration: 001_initial_schema (${dbType})`);
 
         if (dbType === 'sqlite') {

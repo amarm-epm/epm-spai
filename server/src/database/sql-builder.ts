@@ -155,14 +155,45 @@ export class SQLBuilder {
   /**
    * Build parameterized query with proper placeholders
    * Returns SQL with placeholders and array of values
+   * For SQLite, expands repeated parameters (each $N becomes a separate ?)
    */
   buildParamQuery(baseQuery: string, values: any[]): { sql: string; params: any[] } {
     if (this.dbType === 'sqlite') {
-      // Replace all $N with ?
-      const sql = baseQuery.replace(/\$(\d+)/g, '?');
-      return { sql, params: values };
+      // Replace all $N with ? and expand parameters for repeated use
+      let sql = baseQuery;
+      const params: any[] = [];
+      
+      // Find all parameter references in order
+      const paramMatches = Array.from(baseQuery.matchAll(/\$(\d+)/g));
+      
+      // Replace each $N with ? and add corresponding value to params array
+      let offset = 0;
+      for (const match of paramMatches) {
+        const paramIndex = parseInt(match[1], 10) - 1; // Convert to 0-based index
+        if (paramIndex >= 0 && paramIndex < values.length) {
+          const value = values[paramIndex];
+          const matchIndex = match.index! + offset;
+          sql = sql.substring(0, matchIndex) + '?' + sql.substring(matchIndex + match[0].length);
+          params.push(value);
+          offset += 1 - match[0].length; // Adjust offset for replacement
+        }
+      }
+      
+      return { sql, params };
     }
     // PostgreSQL: keep $1, $2, etc.
     return { sql: baseQuery, params: values };
+  }
+
+  /**
+   * Clean PostgreSQL-specific type casts from SQL
+   * Removes ::int, ::boolean, ::text, ::uuid, etc.
+   */
+  cleanTypeCasts(sql: string): string {
+    if (this.dbType === 'sqlite') {
+      // Remove PostgreSQL type casts: ::int, ::boolean, ::text, ::uuid, etc.
+      return sql.replace(/::\w+/g, '');
+    }
+    return sql;
   }
 }

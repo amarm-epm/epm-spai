@@ -2,6 +2,8 @@ import { DatabaseAdapter } from './adapter';
 import { PostgreSQLAdapter } from './adapters/postgres';
 import { SQLiteAdapter } from './adapters/sqlite';
 import { logger } from '../config/logger';
+import * as path from 'path';
+import * as fs from 'fs';
 
 let adapter: DatabaseAdapter | null = null;
 
@@ -18,7 +20,36 @@ export const connectDatabase = async (): Promise<DatabaseAdapter> => {
   const dbType = (process.env.DB_TYPE || 'sqlite').toLowerCase();
 
   if (dbType === 'sqlite') {
-    const dbPath = process.env.DATABASE_URL || './data/prompt_library.db';
+    // Resolve database path: use DATABASE_URL if provided (absolute or relative),
+    // otherwise use default relative to project root
+    let dbPath = process.env.DATABASE_URL || './data/prompt_library.db';
+    
+    // If path is relative, resolve it from project root (where package.json is)
+    // This ensures consistent behavior regardless of current working directory
+    if (!path.isAbsolute(dbPath)) {
+      // Find project root by looking for package.json or node_modules
+      let projectRoot = process.cwd();
+      
+      // If we're in server/ directory, go up one level
+      if (path.basename(projectRoot) === 'server') {
+        projectRoot = path.resolve(projectRoot, '..');
+      }
+      
+      // Check if we're in the right place (has package.json or node_modules)
+      const hasPackageJson = fs.existsSync(path.join(projectRoot, 'package.json'));
+      const hasNodeModules = fs.existsSync(path.join(projectRoot, 'node_modules'));
+      
+      if (!hasPackageJson && !hasNodeModules) {
+        // Fallback: try going up one more level
+        const parentRoot = path.resolve(projectRoot, '..');
+        if (fs.existsSync(path.join(parentRoot, 'package.json'))) {
+          projectRoot = parentRoot;
+        }
+      }
+      
+      dbPath = path.resolve(projectRoot, dbPath);
+    }
+    
     adapter = new SQLiteAdapter(dbPath);
     await adapter.connect();
     logger.info(`Connected to SQLite database: ${dbPath}`);

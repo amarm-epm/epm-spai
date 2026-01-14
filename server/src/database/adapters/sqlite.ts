@@ -69,11 +69,22 @@ export class SQLiteAdapter implements DatabaseAdapter {
 
       if (isCommand) {
         // For commands, use run() which doesn't return data
+        // better-sqlite3's stmt.run() returns: { changes: number, lastInsertRowid: number | bigint }
         const result = stmt.run(...sqliteParams);
-        return {
+        const returnValue: { rows: any[]; rowCount: number; lastInsertRowid?: number | bigint } = {
           rows: [],
           rowCount: result.changes || 0
         };
+        // For INSERT commands, include lastInsertRowid from the result
+        // The result object from run() always has lastInsertRowid property
+        if (trimmedQuery.startsWith('INSERT')) {
+          // better-sqlite3 returns lastInsertRowid as number or bigint
+          const lastId = result.lastInsertRowid;
+          if (lastId !== undefined && lastId !== null) {
+            returnValue.lastInsertRowid = lastId;
+          }
+        }
+        return returnValue;
       } else {
         // For SELECT queries, use all() to get rows
         const result = stmt.all(...sqliteParams);

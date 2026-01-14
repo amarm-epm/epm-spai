@@ -36,7 +36,7 @@ export class PostgreSQLAdapter implements DatabaseAdapter {
     }
   }
 
-  async query(text: string, params?: any[]): Promise<{ rows: any[]; rowCount: number }> {
+  async query(text: string, params?: any[]): Promise<{ rows: any[]; rowCount: number; lastInsertRowid?: number | bigint }> {
     try {
       const result = await this.pool.query(text, params);
       return { rows: result.rows, rowCount: result.rowCount || 0 };

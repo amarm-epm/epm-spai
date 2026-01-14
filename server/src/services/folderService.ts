@@ -1,5 +1,6 @@
 import { DatabaseAdapter } from '../database/adapter';
-import { getDatabase } from '../database/connection';
+import { getDatabase, getDbType } from '../database/connection';
+import { SQLBuilder } from '../database/sql-builder';
 import { logger } from '../config/logger';
 import {
   Folder,
@@ -13,12 +14,20 @@ import { createError } from '../middleware/errorHandler';
 
 export class FolderService {
   private db: DatabaseAdapter | null = null;
+  private sqlBuilder: SQLBuilder | null = null;
 
   private getDB(): DatabaseAdapter {
     if (!this.db) {
       this.db = getDatabase();
     }
     return this.db;
+  }
+
+  private getSQLBuilder(): SQLBuilder {
+    if (!this.sqlBuilder) {
+      this.sqlBuilder = new SQLBuilder(getDbType());
+    }
+    return this.sqlBuilder;
   }
 
   /**
@@ -49,16 +58,16 @@ export class FolderService {
           f.updated_at,
           0 as level,
           COALESCE((
-            SELECT COUNT(*)::int
+            SELECT COUNT(*)
             FROM prompts p
             WHERE p.folder_id = f.id
               AND p.user_id = $1
-              AND p.is_deleted = false
+              AND p.is_deleted = 0
           ), 0) as prompt_count
         FROM folders f
         WHERE f.user_id = $1
           AND f.parent_id IS NULL
-          AND ($3::boolean = true OR f.is_deleted = false)
+          AND ($3 = 1 OR f.is_deleted = 0)
 
         UNION ALL
 
@@ -78,29 +87,41 @@ export class FolderService {
           f.updated_at,
           ft.level + 1,
           COALESCE((
-            SELECT COUNT(*)::int
+            SELECT COUNT(*)
             FROM prompts p
             WHERE p.folder_id = f.id
               AND p.user_id = $1
-              AND p.is_deleted = false
+              AND p.is_deleted = 0
           ), 0) as prompt_count
         FROM folders f
         INNER JOIN folder_tree ft ON f.parent_id = ft.id
         WHERE f.user_id = $1
-          AND ($3::boolean = true OR f.is_deleted = false)
-          AND ($2::int IS NULL OR ft.level < $2)
+          AND ($3 = 1 OR f.is_deleted = 0)
+          AND ($2 IS NULL OR ft.level < $2)
       )
       SELECT * FROM folder_tree
-      WHERE ($4::boolean = true OR prompt_count > 0 OR id IN (
+      WHERE ($4 = 1 OR prompt_count > 0 OR id IN (
         SELECT DISTINCT parent_id
         FROM folders
-        WHERE user_id = $1 AND parent_id IS NOT NULL AND is_deleted = false
+        WHERE user_id = $1 AND parent_id IS NOT NULL AND is_deleted = 0
       ))
       ORDER BY level, sort_order, name;
     `;
 
     try {
-      const result = await this.getDB().query(query, [userId, maxDepth, includeDeleted, includeEmpty]);
+      // Clean PostgreSQL-specific type casts for SQLite and convert booleans
+      const sqlBuilder = this.getSQLBuilder();
+      let cleanedQuery = sqlBuilder.cleanTypeCasts(query);
+      
+      // Convert boolean parameters to integers for SQLite
+      const rawParams = sqlBuilder.getDbType() === 'sqlite' 
+        ? [userId, maxDepth, includeDeleted ? 1 : 0, includeEmpty ? 1 : 0]
+        : [userId, maxDepth, includeDeleted, includeEmpty];
+      
+      // Build parameterized query with proper placeholders
+      const { sql, params } = sqlBuilder.buildParamQuery(cleanedQuery, rawParams);
+      
+      const result = await this.getDB().query(sql, params);
 
       // Build tree structure
       const foldersMap = new Map<string, FolderWithChildren>();
@@ -177,11 +198,11 @@ export class FolderService {
         f.created_at,
         f.updated_at,
         COALESCE((
-          SELECT COUNT(*)::int
+          SELECT COUNT(*)
           FROM prompts p
           WHERE p.folder_id = f.id
             AND p.user_id = $2
-            AND p.is_deleted = false
+            AND p.is_deleted = 0
         ), 0) as prompt_count
       FROM folders f
       WHERE f.id = $1 AND f.user_id = $2 AND f.is_deleted = false;
