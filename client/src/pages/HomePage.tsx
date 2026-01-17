@@ -174,8 +174,12 @@ export function HomePage() {
   const handleSavePrompt = async (promptData: Omit<Prompt, 'id' | 'created_at' | 'updated_at'>) => {
     try {
       if (isCreating) {
-        // Create new prompt
-        const createData = promptToCreatePromptData(promptData)
+        // Create new prompt - include selected folder if any
+        const promptDataWithFolder = {
+          ...promptData,
+          folder_id: selectedFolderId || undefined,
+        }
+        const createData = promptToCreatePromptData(promptDataWithFolder)
         const apiPrompt = await promptsAPI.createPrompt(createData)
         const newPrompt = apiPromptToPrompt(apiPrompt)
         setPrompts(prev => [newPrompt, ...prev])
@@ -526,6 +530,17 @@ export function HomePage() {
                 <div className="mb-4">
                   <h3 className="text-sm font-medium text-muted-foreground mb-2">Description</h3>
                   <p className="text-sm">{selectedPrompt.description}</p>
+                </div>
+              )}
+
+              {selectedPrompt.tags && selectedPrompt.tags.length > 0 && (
+                <div className="mb-4">
+                  <h3 className="text-sm font-medium text-muted-foreground mb-2">Tags</h3>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedPrompt.tags.map(tag => (
+                      <TagBadge key={tag} name={tag} />
+                    ))}
+                  </div>
                 </div>
               )}
 

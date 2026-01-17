@@ -2,6 +2,7 @@ import { DatabaseAdapter } from '../database/adapter';
 import { getDatabase, getDbType } from '../database/connection';
 import { SQLBuilder } from '../database/sql-builder';
 import { logger } from '../config/logger';
+import { randomUUID } from 'crypto';
 import {
   Folder,
   FolderWithChildren,
@@ -281,24 +282,101 @@ export class FolderService {
       }
 
       // Insert new folder
-      const insertQuery = `
-        INSERT INTO folders (user_id, parent_id, name, description, sort_order, metadata)
-        VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
-      `;
-
-      const result = await db.query(insertQuery, [
+      const dbType = getDbType();
+      const sqlBuilder = this.getSQLBuilder();
+      
+      // Generate UUID for the folder
+      const folderId = randomUUID();
+      
+      // Calculate path and depth
+      let folderPath: string;
+      let folderDepth: number;
+      
+      if (input.parentId) {
+        // Get parent folder to calculate path and depth
+        const parentCheck = await db.query(
+          'SELECT path, depth FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+          [input.parentId, userId]
+        );
+        
+        if (parentCheck.rows.length === 0) {
+          await db.query('ROLLBACK');
+          throw createError('Parent folder not found', 404);
+        }
+        
+        const parentPath = parentCheck.rows[0].path;
+        const parentDepth = parentCheck.rows[0].depth || 0;
+        
+        // Path format: /parent/path/child/ (must end with /)
+        folderPath = `${parentPath}${input.name}/`;
+        folderDepth = parentDepth + 1;
+      } else {
+        // Root folder - path format: /name/ (must end with /)
+        folderPath = `/${input.name}/`;
+        folderDepth = 0;
+      }
+      
+      const insertParams = [
+        folderId, // Include UUID in INSERT
         userId,
         input.parentId || null,
         input.name,
         input.description || null,
+        folderPath,
+        folderDepth,
         input.sortOrder || 0,
-        input.metadata || {},
-      ]);
+        JSON.stringify(input.metadata || {}),
+      ];
+
+      let folder: any;
+
+      if (dbType === 'sqlite') {
+        // SQLite: INSERT with UUID, path, and depth, then SELECT
+        const insertQuery = `
+          INSERT INTO folders (id, user_id, parent_id, name, description, path, depth, sort_order, metadata)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+        `;
+        
+        const { sql: insertSQL, params } = sqlBuilder.buildParamQuery(insertQuery, insertParams);
+        await db.query(insertSQL, params);
+        
+        // Fetch the created folder using the UUID we generated
+        const selectQuery = `
+          SELECT id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at
+          FROM folders
+          WHERE id = ?
+        `;
+        const folderResult = await db.query(selectQuery, [folderId]);
+        if (!folderResult.rows || folderResult.rows.length === 0) {
+          throw new Error(`Failed to fetch created folder with id: ${folderId}`);
+        }
+        folder = folderResult.rows[0];
+      } else {
+        // PostgreSQL: Use RETURNING with UUID (path and depth are computed by trigger)
+        const insertQuery = `
+          INSERT INTO folders (id, user_id, parent_id, name, description, sort_order, metadata)
+          VALUES ($1, $2, $3, $4, $5, $7, $8)
+          RETURNING id, user_id, parent_id, name, description, path, depth, sort_order, metadata, is_deleted, created_at, updated_at;
+        `;
+        
+        // For PostgreSQL, remove path and depth from params (computed by trigger)
+        const pgParams = [
+          folderId,
+          userId,
+          input.parentId || null,
+          input.name,
+          input.description || null,
+          input.sortOrder || 0,
+          JSON.stringify(input.metadata || {}),
+        ];
+        
+        const result = await db.query(insertQuery, pgParams);
+        folder = result.rows[0];
+      }
 
       await db.query('COMMIT');
 
-      const row = result.rows[0];
+      const row = folder;
       return {
         id: row.id,
         userId: row.user_id,

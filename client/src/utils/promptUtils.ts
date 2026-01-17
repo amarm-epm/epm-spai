@@ -15,21 +15,41 @@ export function apiPromptToPrompt(apiPrompt: ApiPrompt): Prompt {
 }
 
 export function promptToCreatePromptData(prompt: Omit<Prompt, 'id' | 'created_at' | 'updated_at'>) {
-  return {
+  const data: any = {
     title: prompt.title,
     content: prompt.content,
-    description: prompt.description || undefined,
-    tags: prompt.tags || undefined,
-    folderId: prompt.folder_id || undefined,
+  };
+  
+  if (prompt.description) {
+    data.description = prompt.description;
   }
+  
+  if (prompt.tags && prompt.tags.length > 0) {
+    data.tags = prompt.tags;
+  }
+  
+  // Always include folderId, even if null/undefined
+  data.folderId = prompt.folder_id ?? null;
+  
+  return data;
 }
 
 export function promptToUpdatePromptData(prompt: Omit<Prompt, 'id' | 'created_at' | 'updated_at'>) {
-  return {
+  const data: any = {
     title: prompt.title,
     content: prompt.content,
-    description: prompt.description || undefined,
-    tags: prompt.tags || undefined,
-    folderId: prompt.folder_id || undefined,
+  };
+  
+  if (prompt.description) {
+    data.description = prompt.description;
   }
+  
+  if (prompt.tags && prompt.tags.length > 0) {
+    data.tags = prompt.tags;
+  }
+  
+  // Always include folderId, even if null/undefined
+  data.folderId = prompt.folder_id ?? null;
+  
+  return data;
 }

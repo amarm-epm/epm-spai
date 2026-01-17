@@ -427,27 +427,28 @@ export class PromptService {
         // Get or create tags
         for (const tagName of input.tags) {
           // Try to get existing tag
-          const tagSelectQuery = dbType === 'sqlite'
-            ? 'SELECT id, name, color, description FROM tags WHERE user_id = ? AND name = ? AND is_deleted = 0'
-            : 'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = false';
-          
-          const tagSelectParams = dbType === 'sqlite' ? [userId, tagName] : [userId, tagName];
-          const { sql: tagSelectSQL, params: tagSelectParamsFinal } = sqlBuilder.buildParamQuery(tagSelectQuery, tagSelectParams);
-          let tagResult = await db.query(tagSelectSQL, tagSelectParamsFinal);
+          let tagResult;
+          if (dbType === 'sqlite') {
+            const tagSelectQuery = 'SELECT id, name, color, description FROM tags WHERE user_id = ? AND name = ? AND is_deleted = 0';
+            tagResult = await db.query(tagSelectQuery, [userId, tagName]);
+          } else {
+            const tagSelectQuery = 'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = false';
+            tagResult = await db.query(tagSelectQuery, [userId, tagName]);
+          }
 
           if (tagResult.rows.length === 0) {
             // Create new tag
+            const tagId = randomUUID();
+            
             if (dbType === 'sqlite') {
-              const insertTagQuery = 'INSERT INTO tags (user_id, name) VALUES (?, ?)';
-              await db.query(insertTagQuery, [userId, tagName]);
-              const lastIdResult = await db.query('SELECT last_insert_rowid() as id', []);
-              const tagId = lastIdResult.rows[0].id;
+              const insertTagQuery = 'INSERT INTO tags (id, user_id, name) VALUES (?, ?, ?)';
+              await db.query(insertTagQuery, [tagId, userId, tagName]);
               const tagFetchQuery = 'SELECT id, name, color, description FROM tags WHERE id = ?';
               tagResult = await db.query(tagFetchQuery, [tagId]);
             } else {
               tagResult = await db.query(
-                'INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id, name, color, description',
-                [userId, tagName]
+                'INSERT INTO tags (id, user_id, name) VALUES ($1, $2, $3) RETURNING id, name, color, description',
+                [tagId, userId, tagName]
               );
             }
           }
@@ -456,10 +457,13 @@ export class PromptService {
           tags.push(tag);
 
           // Associate tag with prompt
-          await db.query(
-            'INSERT INTO prompt_tags (prompt_id, tag_id, created_by) VALUES ($1, $2, $3)',
-            [promptId, tag.id, userId]
-          );
+          if (dbType === 'sqlite') {
+            const associateTagQuery = 'INSERT INTO prompt_tags (prompt_id, tag_id, created_by) VALUES (?, ?, ?)';
+            await db.query(associateTagQuery, [promptId, tag.id, userId]);
+          } else {
+            const associateTagQuery = 'INSERT INTO prompt_tags (prompt_id, tag_id, created_by) VALUES ($1, $2, $3)';
+            await db.query(associateTagQuery, [promptId, tag.id, userId]);
+          }
         }
       }
 
@@ -507,26 +511,30 @@ export class PromptService {
    */
   async updatePrompt(id: string, userId: string, input: UpdatePromptInput): Promise<PromptWithTags> {
     const db = this.getDB();
+    const sqlBuilder = this.getSQLBuilder();
+    const dbType = getDbType();
 
     try {
-      await db.query('BEGIN');
+      await db.beginTransaction();
 
       // Check if prompt exists and belongs to user
-      const existingPrompt = await db.query(
-        'SELECT id FROM prompts WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+      const existingPromptQuery = sqlBuilder.buildParamQuery(
+        'SELECT id FROM prompts WHERE id = $1 AND user_id = $2 AND is_deleted = ' + sqlBuilder.boolean(false),
         [id, userId]
       );
+      const existingPrompt = await db.query(existingPromptQuery.sql, existingPromptQuery.params);
 
       if (existingPrompt.rows.length === 0) {
         throw createError('Prompt not found', 404);
       }
 
       // Validate folder if specified
-      if (input.folderId) {
-        const folderCheck = await db.query(
-          'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = false',
+      if (input.folderId !== null && input.folderId !== undefined) {
+        const folderCheckQuery = sqlBuilder.buildParamQuery(
+          'SELECT id FROM folders WHERE id = $1 AND user_id = $2 AND is_deleted = ' + sqlBuilder.boolean(false),
           [input.folderId, userId]
         );
+        const folderCheck = await db.query(folderCheckQuery.sql, folderCheckQuery.params);
 
         if (folderCheck.rows.length === 0) {
           throw createError('Folder not found', 404);
@@ -534,48 +542,49 @@ export class PromptService {
       }
 
       // Build update query dynamically
+      // Use PostgreSQL-style $N placeholders, buildParamQuery will convert to ? for SQLite
       const updates: string[] = [];
-      const values: any[] = [id, userId];
-      let paramCounter = 3;
+      const rawValues: any[] = [];
+      let paramIndex = 1;
 
       if (input.title !== undefined) {
-        updates.push(`title = $${paramCounter++}`);
-        values.push(input.title);
+        updates.push(`title = $${paramIndex++}`);
+        rawValues.push(input.title);
       }
 
       if (input.content !== undefined) {
-        updates.push(`content = $${paramCounter++}`);
-        values.push(input.content);
+        updates.push(`content = $${paramIndex++}`);
+        rawValues.push(input.content);
       }
 
       if (input.description !== undefined) {
-        updates.push(`description = $${paramCounter++}`);
-        values.push(input.description);
+        updates.push(`description = $${paramIndex++}`);
+        rawValues.push(input.description);
       }
 
       if (input.folderId !== undefined) {
-        updates.push(`folder_id = $${paramCounter++}`);
-        values.push(input.folderId);
+        updates.push(`folder_id = $${paramIndex++}`);
+        rawValues.push(input.folderId);
       }
 
       if (input.variables !== undefined) {
-        updates.push(`variables = $${paramCounter++}`);
-        values.push(JSON.stringify(input.variables));
+        updates.push(`variables = $${paramIndex++}`);
+        rawValues.push(JSON.stringify(input.variables));
       }
 
       if (input.metadata !== undefined) {
-        updates.push(`metadata = $${paramCounter++}`);
-        values.push(JSON.stringify(input.metadata));
+        updates.push(`metadata = $${paramIndex++}`);
+        rawValues.push(JSON.stringify(input.metadata));
       }
 
       if (input.isFavorite !== undefined) {
-        updates.push(`is_favorite = $${paramCounter++}`);
-        values.push(input.isFavorite);
+        updates.push(`is_favorite = $${paramIndex++}`);
+        rawValues.push(dbType === 'sqlite' ? (input.isFavorite ? 1 : 0) : input.isFavorite);
       }
 
       if (input.isTemplate !== undefined) {
-        updates.push(`is_template = $${paramCounter++}`);
-        values.push(input.isTemplate);
+        updates.push(`is_template = $${paramIndex++}`);
+        rawValues.push(dbType === 'sqlite' ? (input.isTemplate ? 1 : 0) : input.isTemplate);
       }
 
       if (updates.length === 0 && !input.tags) {
@@ -585,26 +594,47 @@ export class PromptService {
       // Update prompt if there are fields to update
       let updatedPrompt: any;
       if (updates.length > 0) {
-        const updateQuery = `
+        // Build the query with PostgreSQL-style parameters first
+        // Then convert to SQLite if needed
+        const allParams = [...rawValues, id, userId];
+        
+        // Build query with $1, $2, etc. placeholders
+        let updateQuery = `
           UPDATE prompts
-          SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP
-          WHERE id = $1 AND user_id = $2 AND is_deleted = false
-          RETURNING id, user_id, folder_id, title, content, description, variables, metadata,
-                    usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted,
-                    created_at, updated_at
+          SET ${updates.join(', ')}, updated_at = ${sqlBuilder.currentTimestamp()}
+          WHERE id = $${rawValues.length + 1} AND user_id = $${rawValues.length + 2} AND is_deleted = ${sqlBuilder.boolean(false)}
         `;
 
-        const result = await db.query(updateQuery, values);
-        updatedPrompt = result.rows[0];
+        // Convert to SQLite format if needed
+        const { sql: updateSQL, params: updateParams } = sqlBuilder.buildParamQuery(updateQuery, allParams);
+        
+        if (dbType === 'sqlite') {
+          // SQLite doesn't support RETURNING, so we need to SELECT after UPDATE
+          await db.query(updateSQL, updateParams);
+          
+          // Fetch updated prompt
+          const selectQuery = sqlBuilder.buildParamQuery(
+            'SELECT id, user_id, folder_id, title, content, description, variables, metadata, usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted, created_at, updated_at FROM prompts WHERE id = $1 AND user_id = $2',
+            [id, userId]
+          );
+          const selectResult = await db.query(selectQuery.sql, selectQuery.params);
+          updatedPrompt = selectResult.rows[0];
+        } else {
+          // PostgreSQL supports RETURNING
+          const updateQueryWithReturning = updateSQL.replace(
+            'WHERE',
+            'RETURNING id, user_id, folder_id, title, content, description, variables, metadata, usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted, created_at, updated_at WHERE'
+          );
+          const result = await db.query(updateQueryWithReturning, updateParams);
+          updatedPrompt = result.rows[0];
+        }
       } else {
         // If only tags are being updated, get current prompt data
-        const result = await db.query(
-          `SELECT id, user_id, folder_id, title, content, description, variables, metadata,
-                  usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted,
-                  created_at, updated_at
-           FROM prompts WHERE id = $1 AND user_id = $2`,
+        const selectQuery = sqlBuilder.buildParamQuery(
+          'SELECT id, user_id, folder_id, title, content, description, variables, metadata, usage_count, last_used_at, file_size, is_favorite, is_template, is_deleted, created_at, updated_at FROM prompts WHERE id = $1 AND user_id = $2',
           [id, userId]
         );
+        const result = await db.query(selectQuery.sql, selectQuery.params);
         updatedPrompt = result.rows[0];
       }
 
@@ -612,48 +642,63 @@ export class PromptService {
       let tags: any[] = [];
       if (input.tags !== undefined) {
         // Remove existing tag associations
-        await db.query('DELETE FROM prompt_tags WHERE prompt_id = $1', [id]);
+        const deleteTagsQuery = sqlBuilder.buildParamQuery(
+          'DELETE FROM prompt_tags WHERE prompt_id = $1',
+          [id]
+        );
+        await db.query(deleteTagsQuery.sql, deleteTagsQuery.params);
 
         // Add new tag associations
         if (input.tags.length > 0) {
           for (const tagName of input.tags) {
             // Get or create tag
-            let tagResult = await db.query(
-              'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = false',
+            const tagSelectQuery = sqlBuilder.buildParamQuery(
+              'SELECT id, name, color, description FROM tags WHERE user_id = $1 AND name = $2 AND is_deleted = ' + sqlBuilder.boolean(false),
               [userId, tagName]
             );
+            let tagResult = await db.query(tagSelectQuery.sql, tagSelectQuery.params);
 
             if (tagResult.rows.length === 0) {
               // Create new tag
-              tagResult = await db.query(
-                'INSERT INTO tags (user_id, name) VALUES ($1, $2) RETURNING id, name, color, description',
-                [userId, tagName]
-              );
+              const newTagId = randomUUID();
+              if (dbType === 'sqlite') {
+                const insertTagQuery = 'INSERT INTO tags (id, user_id, name) VALUES (?, ?, ?)';
+                await db.query(insertTagQuery, [newTagId, userId, tagName]);
+                tagResult = await db.query('SELECT id, name, color, description FROM tags WHERE id = ?', [newTagId]);
+              } else {
+                const insertTagQuery = sqlBuilder.buildParamQuery(
+                  'INSERT INTO tags (id, user_id, name) VALUES ($1, $2, $3) RETURNING id, name, color, description',
+                  [newTagId, userId, tagName]
+                );
+                tagResult = await db.query(insertTagQuery.sql, insertTagQuery.params);
+              }
             }
 
             const tag = tagResult.rows[0];
             tags.push(tag);
 
             // Associate tag with prompt
-            await db.query(
+            const associateQuery = sqlBuilder.buildParamQuery(
               'INSERT INTO prompt_tags (prompt_id, tag_id, created_by) VALUES ($1, $2, $3)',
               [id, tag.id, userId]
             );
+            await db.query(associateQuery.sql, associateQuery.params);
           }
         }
       } else {
         // Get existing tags
-        const tagsResult = await db.query(`
+        const tagsQuery = sqlBuilder.buildParamQuery(`
           SELECT t.id, t.name, t.color, t.description
           FROM prompt_tags pt
           INNER JOIN tags t ON pt.tag_id = t.id
           WHERE pt.prompt_id = $1
           ORDER BY t.name
         `, [id]);
+        const tagsResult = await db.query(tagsQuery.sql, tagsQuery.params);
         tags = tagsResult.rows;
       }
 
-      await db.query('COMMIT');
+      await db.commit();
 
       return {
         id: updatedPrompt.id,
@@ -662,14 +707,14 @@ export class PromptService {
         title: updatedPrompt.title,
         content: updatedPrompt.content,
         description: updatedPrompt.description,
-        variables: updatedPrompt.variables || [],
-        metadata: updatedPrompt.metadata || {},
+        variables: typeof updatedPrompt.variables === 'string' ? JSON.parse(updatedPrompt.variables) : updatedPrompt.variables || [],
+        metadata: typeof updatedPrompt.metadata === 'string' ? JSON.parse(updatedPrompt.metadata) : updatedPrompt.metadata || {},
         usageCount: updatedPrompt.usage_count,
         lastUsedAt: updatedPrompt.last_used_at,
         fileSize: updatedPrompt.file_size,
-        isFavorite: updatedPrompt.is_favorite,
-        isTemplate: updatedPrompt.is_template,
-        isDeleted: updatedPrompt.is_deleted,
+        isFavorite: dbType === 'sqlite' ? Boolean(updatedPrompt.is_favorite) : updatedPrompt.is_favorite,
+        isTemplate: dbType === 'sqlite' ? Boolean(updatedPrompt.is_template) : updatedPrompt.is_template,
+        isDeleted: dbType === 'sqlite' ? Boolean(updatedPrompt.is_deleted) : updatedPrompt.is_deleted,
         createdAt: updatedPrompt.created_at,
         updatedAt: updatedPrompt.updated_at,
         tags,
@@ -677,7 +722,7 @@ export class PromptService {
 
     } catch (error) {
       try {
-        await db.query('ROLLBACK');
+        await db.rollback();
       } catch (rollbackError) {
         // Ignore rollback errors
       }

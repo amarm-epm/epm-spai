@@ -46,6 +46,7 @@ export function DndProvider({ children, onPromptMove }: DndProviderProps) {
 
     // If not dropped over a valid target, do nothing
     if (!over) {
+      console.log('Drag ended without valid drop target')
       return
     }
 
@@ -53,15 +54,20 @@ export function DndProvider({ children, onPromptMove }: DndProviderProps) {
     const promptId = active.id as string
     const targetData = over.data.current
 
+    console.log('Drag end:', { promptId, targetData, overId: over.id })
+
     // Determine target folder ID
     let targetFolderId: string | null = null
 
     if (targetData?.type === 'folder') {
       targetFolderId = over.id as string
+      console.log('Dropping into folder:', targetFolderId)
     } else if (targetData?.type === 'root') {
       targetFolderId = null // Moving to root (All Prompts)
+      console.log('Dropping into root (All Prompts)')
     } else {
       // Invalid drop target
+      console.log('Invalid drop target:', targetData)
       return
     }
 
@@ -70,12 +76,15 @@ export function DndProvider({ children, onPromptMove }: DndProviderProps) {
 
     // Don't do anything if dropping in the same folder
     if (currentFolderId === targetFolderId) {
+      console.log('Dropping in same folder, ignoring')
       return
     }
 
     // Call the move handler
     try {
+      console.log('Moving prompt:', promptId, 'to folder:', targetFolderId)
       await onPromptMove(promptId, targetFolderId)
+      console.log('Prompt moved successfully')
     } catch (error) {
       console.error('Failed to move prompt:', error)
       // Error handling is done in the mutation hook

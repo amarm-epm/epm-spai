@@ -135,8 +135,18 @@ export const validateCreatePrompt = () => {
       .isLength({ max: 1000 })
       .withMessage('Description must not exceed 1000 characters'),
     body('folderId')
-      .optional()
-      .isUUID(4)
+      .optional({ nullable: true, checkFalsy: true })
+      .custom((value) => {
+        if (value === null || value === undefined || value === '') {
+          return true; // Allow null, undefined, or empty string
+        }
+        // If value is provided, it must be a valid UUID
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+        if (!uuidRegex.test(value)) {
+          throw new Error('Folder ID must be a valid UUID');
+        }
+        return true;
+      })
       .withMessage('Folder ID must be a valid UUID'),
     body('variables')
       .optional()
@@ -162,8 +172,8 @@ export const validateCreatePrompt = () => {
       .trim()
       .isLength({ min: 1, max: 100 })
       .withMessage('Tag name must be between 1 and 100 characters')
-      .matches(/^[a-zA-Z0-9_-]+$/)
-      .withMessage('Tag name can only contain letters, numbers, hyphens, and underscores'),
+      .matches(/^[a-zA-Z0-9_\s-]+$/)
+      .withMessage('Tag name can only contain letters, numbers, spaces, hyphens, and underscores'),
     body('isTemplate')
       .optional()
       .isBoolean()
@@ -194,8 +204,18 @@ export const validateUpdatePrompt = () => {
       .isLength({ max: 1000 })
       .withMessage('Description must not exceed 1000 characters'),
     body('folderId')
-      .optional()
-      .isUUID(4)
+      .optional({ nullable: true, checkFalsy: true })
+      .custom((value) => {
+        if (value === null || value === undefined || value === '') {
+          return true; // Allow null, undefined, or empty string
+        }
+        // If value is provided, it must be a valid UUID
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+        if (!uuidRegex.test(value)) {
+          throw new Error('Folder ID must be a valid UUID');
+        }
+        return true;
+      })
       .withMessage('Folder ID must be a valid UUID'),
     body('variables')
       .optional()
@@ -221,8 +241,18 @@ export const validateUpdatePrompt = () => {
 export const validateMovePrompt = () => {
   return [
     body('folderId')
-      .optional()
-      .isUUID(4)
+      .optional({ nullable: true, checkFalsy: true })
+      .custom((value) => {
+        if (value === null || value === undefined || value === '') {
+          return true; // Allow null, undefined, or empty string
+        }
+        // If value is provided, it must be a valid UUID
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+        if (!uuidRegex.test(value)) {
+          throw new Error('Folder ID must be a valid UUID');
+        }
+        return true;
+      })
       .withMessage('Folder ID must be a valid UUID'),
   ];
 };
@@ -246,8 +276,18 @@ export const validateDuplicatePrompt = () => {
       .isLength({ min: 1, max: 500 })
       .withMessage('Title must be between 1 and 500 characters'),
     body('folderId')
-      .optional()
-      .isUUID(4)
+      .optional({ nullable: true, checkFalsy: true })
+      .custom((value) => {
+        if (value === null || value === undefined || value === '') {
+          return true; // Allow null, undefined, or empty string
+        }
+        // If value is provided, it must be a valid UUID
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+        if (!uuidRegex.test(value)) {
+          throw new Error('Folder ID must be a valid UUID');
+        }
+        return true;
+      })
       .withMessage('Folder ID must be a valid UUID'),
   ];
 };
@@ -261,8 +301,8 @@ export const validateCreateTag = () => {
       .withMessage('Tag name is required')
       .isLength({ min: 1, max: 100 })
       .withMessage('Tag name must be between 1 and 100 characters')
-      .matches(/^[a-zA-Z0-9_-]+$/)
-      .withMessage('Tag name can only contain letters, numbers, hyphens, and underscores'),
+      .matches(/^[a-zA-Z0-9_\s-]+$/)
+      .withMessage('Tag name can only contain letters, numbers, spaces, hyphens, and underscores'),
     body('color')
       .optional()
       .matches(/^#[0-9A-Fa-f]{6}$/)
@@ -284,8 +324,8 @@ export const validateUpdateTag = () => {
       .withMessage('Tag name cannot be empty')
       .isLength({ min: 1, max: 100 })
       .withMessage('Tag name must be between 1 and 100 characters')
-      .matches(/^[a-zA-Z0-9_-]+$/)
-      .withMessage('Tag name can only contain letters, numbers, hyphens, and underscores'),
+      .matches(/^[a-zA-Z0-9_\s-]+$/)
+      .withMessage('Tag name can only contain letters, numbers, spaces, hyphens, and underscores'),
     body('color')
       .optional()
       .matches(/^#[0-9A-Fa-f]{6}$/)

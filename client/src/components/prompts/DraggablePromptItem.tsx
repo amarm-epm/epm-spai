@@ -37,10 +37,15 @@ export function DraggablePromptItem({
       style={style}
       {...attributes}
       {...listeners}
-      className={`p-4 cursor-pointer hover:bg-muted/50 transition-colors ${
+      className={`p-4 cursor-grab hover:bg-muted/50 transition-colors ${
         isSelected ? 'bg-muted border-l-4 border-l-blue-500' : ''
-      } ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
-      onClick={onSelect}
+      } ${isDragging ? 'cursor-grabbing opacity-50' : ''}`}
+      onClick={(e) => {
+        // Only select if not dragging
+        if (!isDragging) {
+          onSelect()
+        }
+      }}
     >
       <div className="flex justify-between items-start">
         <div className="flex-1 min-w-0">
